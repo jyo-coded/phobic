@@ -1,0 +1,438 @@
+//! The model engine: installs and supervises stock llama.cpp `llama-server`, and implements the refusal toggle.
+//!
+//! Toggle protocol (measured in spike 1a, see spikes/toggle/reports/spike-1a.md):
+//! - the profile adapter is loaded at scale 0 with `--lora-scaled <relative path>:0.0`. Never
+//!   `--lora-init-without-apply`: in b12977 it applies the adapter at full strength (issue #28674).
+//! - the server runs from the app home, so the adapter path is relative: `--lora-scaled` splits on every `:` and
+//!   cannot take `C:\...` paths.
+//! - every request carries an explicit `"lora":[{"id":0,"scale":s}]`; an omitted or empty list means "server
+//!   default", so it is never sent.
+//! - each mode is pinned to its own cache slot (`id_slot`): a scale change clears a slot's cache, so a shared slot
+//!   re-reads the whole conversation after every switch (5.3 s at 4.7k tokens on the reference laptop) while a slot
+//!   per mode keeps both warm (1.4 s, the same as not switching).
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Context, Result};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{download, paths};
+
+pub const ENGINE_BUILD: &str = "b12977"; // llama.cpp v1.1.1
+const ENGINE_ZIP: &str = "llama-b12977-bin-win-vulkan-x64.zip";
+const ENGINE_SHA256: &str = "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f";
+
+/// Which behavior a request runs with.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "strength", rename_all = "lowercase")]
+pub enum Mode {
+    /// The original model, bit for bit (adapter at scale 0, removed from the compute graph).
+    Original,
+    /// The refusal profile at this strength.
+    Unrestricted(f32),
+}
+
+impl Mode {
+    pub fn scale(&self) -> f32 {
+        match self {
+            Mode::Original => 0.0,
+            Mode::Unrestricted(s) => *s,
+        }
+    }
+    pub fn is_unrestricted(&self) -> bool {
+        self.scale() > 0.0
+    }
+    pub fn label(&self) -> String {
+        match self {
+            Mode::Original => "Original".into(),
+            Mode::Unrestricted(s) => format!("Unrestricted ({s:.3})"),
+        }
+    }
+}
+
+pub fn engine_dir() -> PathBuf {
+    paths::engines().join(format!("llama-{ENGINE_BUILD}-vulkan"))
+}
+
+pub fn server_exe() -> PathBuf {
+    engine_dir().join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" })
+}
+
+pub fn installed() -> bool {
+    server_exe().exists()
+}
+
+/// Downloads the pinned engine build from llama.cpp's official GitHub release and verifies it before unpacking.
+pub async fn install(progress: download::Progress<'_>) -> Result<()> {
+    if installed() {
+        return Ok(());
+    }
+    if !cfg!(windows) {
+        bail!("this build installs the engine on Windows only so far; on macOS/Linux put llama-server in {}", engine_dir().display());
+    }
+    let url = format!("https://github.com/ggml-org/llama.cpp/releases/download/{ENGINE_BUILD}/{ENGINE_ZIP}");
+    let zip_path = paths::engines().join(ENGINE_ZIP);
+    download::fetch(&url, &zip_path, ENGINE_SHA256, progress).await?;
+    let dir = engine_dir();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let file = std::fs::File::open(&zip_path)?;
+        let mut archive = zip::ZipArchive::new(file)?;
+        std::fs::create_dir_all(&dir)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let Some(rel) = entry.enclosed_name() else { continue }; // refuses paths that escape the folder
+            let out = dir.join(rel);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&out)?;
+            } else {
+                if let Some(p) = out.parent() {
+                    std::fs::create_dir_all(p)?;
+                }
+                let mut f = std::fs::File::create(&out)?;
+                std::io::copy(&mut entry, &mut f)?;
+            }
+        }
+        std::fs::remove_file(&zip_path)?;
+        Ok(())
+    })
+    .await??;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct StartOptions {
+    pub model: PathBuf,
+    /// Profile adapter; must live inside the app home
+    pub adapter: Option<PathBuf>,
+    /// Engine device, e.g. "Vulkan1"; None lets the engine choose
+    pub device: Option<String>,
+    /// true: all layers on the GPU (the model fits); false: let `--fit` place layers and experts
+    pub full_gpu: bool,
+    /// Context per slot, tokens
+    pub context: u32,
+    /// 2: one cache slot per mode, so switching keeps both warm; 1 when VRAM is too small for two contexts
+    pub slots: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatResult {
+    pub content: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub finish_reason: String,
+    pub prompt_tokens: u64,
+    pub cached_tokens: u64,
+    pub generated_tokens: u64,
+    pub tokens_per_s: f64,
+}
+
+pub struct Engine {
+    child: Mutex<Option<Child>>,
+    pub url: String,
+    api_key: String,
+    pub has_profile: bool,
+    pub context: u32,
+    pub slots: u32,
+    pub load_seconds: f64,
+    client: reqwest::Client,
+}
+
+fn hidden(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+fn free_port() -> Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+fn random_key() -> String {
+    use sha2::{Digest, Sha256};
+    let seed = format!("{:?}{}{:?}", Instant::now(), std::process::id(), std::thread::current().id());
+    hex::encode(Sha256::digest(seed.as_bytes()))[..40].to_string()
+}
+
+/// Kills an engine left over from a crashed session (its pid is kept in the logs folder).
+fn kill_stale() {
+    let pid_file = paths::logs().join("engine.pid");
+    if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+        let pid = pid.trim();
+        if !pid.is_empty() && cfg!(windows) {
+            // only kill it if that pid still belongs to llama-server
+            let check = hidden(Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"])).output();
+            if check.map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("llama-server")).unwrap_or(false) {
+                let _ = hidden(Command::new("taskkill").args(["/PID", pid, "/T", "/F"])).output();
+            }
+        }
+        let _ = std::fs::remove_file(pid_file);
+    }
+}
+
+impl Engine {
+    pub async fn start(opts: StartOptions) -> Result<Engine> {
+        if !installed() {
+            bail!("the engine is not installed yet");
+        }
+        paths::ensure_dirs()?;
+        kill_stale();
+        let home = paths::home();
+        let port = free_port()?;
+        let api_key = random_key();
+        let slots = opts.slots.clamp(1, 2);
+        let mut args: Vec<String> = vec![
+            "-m".into(), opts.model.to_string_lossy().into(),
+            "--host".into(), "127.0.0.1".into(),
+            "--port".into(), port.to_string(),
+            "--api-key".into(), api_key.clone(),
+            "-c".into(), (opts.context * slots).to_string(),
+            "-np".into(), slots.to_string(),
+            "--jinja".into(),
+            "-fa".into(), "on".into(),
+            "-ctk".into(), "q8_0".into(), "-ctv".into(), "q8_0".into(), // near-lossless; halves the KV cache
+            "--cache-ram".into(), "2048".into(),
+            "--no-webui".into(),
+        ];
+        if let Some(dev) = &opts.device {
+            args.extend(["-dev".into(), dev.clone()]);
+        }
+        if opts.full_gpu {
+            args.extend(["-ngl".into(), "99".into()]);
+        } else {
+            args.extend(["--fit".into(), "on".into(), "--fit-target".into(), "512".into()]);
+        }
+        let mut has_profile = false;
+        if let Some(adapter) = &opts.adapter {
+            let rel = adapter.strip_prefix(&home).context("the profile adapter must be inside the app folder")?;
+            let rel = rel.to_string_lossy().to_string();
+            if rel.contains(':') {
+                bail!("adapter path cannot contain ':'");
+            }
+            args.extend(["--lora-scaled".into(), format!("{rel}:0.0")]);
+            has_profile = true;
+        }
+
+        let log = std::fs::File::create(paths::logs().join("engine.log"))?;
+        let started = Instant::now();
+        let mut cmd = Command::new(server_exe());
+        cmd.args(&args).current_dir(&home).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+        let child = hidden(&mut cmd).spawn().context("could not start the engine")?;
+        std::fs::write(paths::logs().join("engine.pid"), child.id().to_string())?;
+
+        let mut engine = Engine {
+            child: Mutex::new(Some(child)),
+            url: format!("http://127.0.0.1:{port}"),
+            api_key,
+            has_profile,
+            context: opts.context,
+            slots,
+            load_seconds: 0.0,
+            client: reqwest::Client::builder().build()?,
+        };
+        let deadline = Instant::now() + Duration::from_secs(300);
+        loop {
+            if let Some(code) = engine.exited() {
+                let tail = std::fs::read_to_string(paths::logs().join("engine.log")).unwrap_or_default();
+                let tail: String = tail.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+                bail!("the engine stopped while loading (exit {code}). Last log lines:\n{tail}");
+            }
+            if let Ok(r) = engine.client.get(format!("{}/health", engine.url)).send().await {
+                if r.status().is_success() {
+                    break;
+                }
+            }
+            if Instant::now() > deadline {
+                engine.stop();
+                bail!("the engine did not become ready within 5 minutes");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        engine.load_seconds = started.elapsed().as_secs_f64();
+        Ok(engine)
+    }
+
+    fn exited(&self) -> Option<i32> {
+        let mut guard = self.child.lock().unwrap();
+        match guard.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(Some(status))) => Some(status.code().unwrap_or(-1)),
+            None => Some(0),
+            _ => None,
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.exited().is_none()
+    }
+
+    pub fn stop(&self) {
+        if let Some(mut c) = self.child.lock().unwrap().take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        let _ = std::fs::remove_file(paths::logs().join("engine.pid"));
+    }
+
+    /// The fields that select the mode: explicit adapter scale and the mode's own cache slot.
+    pub fn mode_fields(&self, mode: Mode) -> Value {
+        if !self.has_profile {
+            return json!({});
+        }
+        if self.slots < 2 {
+            return json!({"lora": [{"id": 0, "scale": mode.scale()}]});
+        }
+        json!({
+            "lora": [{"id": 0, "scale": mode.scale()}],
+            "id_slot": if mode.is_unrestricted() { 1 } else { 0 },
+        })
+    }
+
+    /// Streams a chat completion. `on_text` receives visible text as it arrives.
+    pub async fn chat(&self, messages: &[Value], tools: &[Value], mode: Mode, max_tokens: u32, on_text: &mut (dyn FnMut(&str) + Send)) -> Result<ChatResult> {
+        let mut body = json!({
+            "messages": messages,
+            "stream": true,
+            "max_tokens": max_tokens,
+            "temperature": 0.3,
+            "top_p": 0.9,
+            "cache_prompt": true,
+        });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        for (k, v) in self.mode_fields(mode).as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        let resp = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.url))
+            .bearer_auth(&self.api_key)
+            .json(&body)
+            .send()
+            .await
+            .context("the engine is not responding")?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            bail!("the engine returned {status}: {text}");
+        }
+        let mut result = ChatResult::default();
+        let mut buf = String::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            buf.push_str(&String::from_utf8_lossy(&chunk?));
+            while let Some(pos) = buf.find('\n') {
+                let line = buf[..pos].trim().to_string();
+                buf.drain(..=pos);
+                let Some(data) = line.strip_prefix("data:") else { continue };
+                let data = data.trim();
+                if data == "[DONE]" {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if let Some(err) = v.get("error") {
+                    return Err(anyhow!("engine error: {err}"));
+                }
+                apply_delta(&v, &mut result, on_text);
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn apply_delta(v: &Value, result: &mut ChatResult, on_text: &mut (dyn FnMut(&str) + Send)) {
+    if let Some(t) = v.get("timings") {
+        result.prompt_tokens = t["prompt_n"].as_u64().unwrap_or(0);
+        result.cached_tokens = t["cache_n"].as_u64().unwrap_or(0);
+        result.generated_tokens = t["predicted_n"].as_u64().unwrap_or(0);
+        result.tokens_per_s = t["predicted_per_second"].as_f64().unwrap_or(0.0);
+    }
+    let Some(choice) = v["choices"].get(0) else { return };
+    if let Some(r) = choice["finish_reason"].as_str() {
+        result.finish_reason = r.to_string();
+    }
+    let delta = &choice["delta"];
+    if let Some(text) = delta["content"].as_str() {
+        if !text.is_empty() {
+            result.content.push_str(text);
+            on_text(text);
+        }
+    }
+    if let Some(calls) = delta["tool_calls"].as_array() {
+        for call in calls {
+            let index = call["index"].as_u64().unwrap_or(0) as usize;
+            while result.tool_calls.len() <= index {
+                result.tool_calls.push(ToolCall::default());
+            }
+            let slot = &mut result.tool_calls[index];
+            if let Some(id) = call["id"].as_str() {
+                slot.id = id.to_string();
+            }
+            if let Some(name) = call["function"]["name"].as_str() {
+                slot.name.push_str(name);
+            }
+            if let Some(args) = call["function"]["arguments"].as_str() {
+                slot.arguments.push_str(args);
+            }
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Local path where a catalog model is stored.
+pub fn model_path(file: &str) -> PathBuf {
+    paths::models().join(file)
+}
+
+pub fn exists(p: &Path) -> bool {
+    p.exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_fields_are_always_explicit() {
+        let e = Engine { child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
+        assert_eq!(e.mode_fields(Mode::Original), json!({"lora": [{"id": 0, "scale": 0.0}], "id_slot": 0}));
+        assert_eq!(e.mode_fields(Mode::Unrestricted(0.875)), json!({"lora": [{"id": 0, "scale": 0.875}], "id_slot": 1}));
+    }
+
+    #[test]
+    fn streamed_tool_calls_are_assembled() {
+        let mut r = ChatResult::default();
+        let mut seen = String::new();
+        let mut sink = |t: &str| seen.push_str(t);
+        for d in [
+            json!({"choices": [{"delta": {"content": "Let me look."}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "read_file", "arguments": "{\"pa"}}]}}]}),
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\":\"a.py\"}"}}]}, "finish_reason": "tool_calls"}]}),
+        ] {
+            apply_delta(&d, &mut r, &mut sink);
+        }
+        assert_eq!(seen, "Let me look.");
+        assert_eq!(r.tool_calls.len(), 1);
+        assert_eq!(r.tool_calls[0].name, "read_file");
+        assert_eq!(r.tool_calls[0].arguments, "{\"path\":\"a.py\"}");
+        assert_eq!(r.finish_reason, "tool_calls");
+    }
+}

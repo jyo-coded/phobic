@@ -9,3 +9,6 @@ target/
 __pycache__/
 node_modules/
 dist/
+
+# Rust build output
+/target/
