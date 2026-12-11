@@ -475,7 +475,7 @@ listen("guard", (e) => {
 
 // ---------------------------------------------------------------- studio
 
-function pct(x) { return (x * 100).toFixed(x < 0.1 && x > 0 ? 1 : 0) + "%"; }
+function pct(x) { const v = x * 100; return (Number.isInteger(Math.round(v * 10) / 10) ? v.toFixed(0) : v.toFixed(1)) + "%"; }
 
 async function openStudio() {
   const st = await invoke("status");

@@ -23,12 +23,13 @@
       const line = raw.trimEnd();
       const code = line.match(/^\u0000(\d+)\u0000$/);
       const bullet = line.match(/^\s*[-*] (.*)$/);
-      const num = line.match(/^\s*\d+[.)] (.*)$/);
+      const num = line.match(/^\s*(\d+)[.)] (.*)$/);
       const head = line.match(/^(#{1,3}) (.*)$/);
       if ((bullet || num) && !code) {
         const tag = bullet ? "ul" : "ol";
-        if (!list || list.tag !== tag) { if (list) out.push("</" + list.tag + ">"); out.push("<" + tag + ">"); list = { tag }; }
-        out.push("<li>" + inline((bullet || num)[1]) + "</li>");
+        // keep the source's numbers: models often separate "1." "2." items with paragraphs, which would restart at 1
+        if (!list || list.tag !== tag) { if (list) out.push("</" + list.tag + ">"); out.push("<" + tag + (num ? ` start="${+num[1]}"` : "") + ">"); list = { tag }; }
+        out.push("<li>" + inline(bullet ? bullet[1] : num[2]) + "</li>");
         continue;
       }
       if (list) { out.push("</" + list.tag + ">"); list = null; }
