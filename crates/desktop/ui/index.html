@@ -24,6 +24,17 @@
     </div>
   </div>
 
+  <!-- Refusal profile studio -->
+  <div id="studio" class="overlay" hidden>
+    <div class="setup">
+      <div class="guard-head" style="padding:0 0 6px">
+        <div><h1>Refusal profile</h1><p class="muted" id="studio-model"></p></div>
+        <button id="studio-close" class="ghost small" aria-label="Close">✕</button>
+      </div>
+      <div id="studio-body"></div>
+    </div>
+  </div>
+
   <!-- Starting / busy overlay -->
   <div id="busy" class="overlay soft" hidden>
     <div class="busy-card"><div class="spinner"></div><div id="busy-text">Starting…</div></div>
@@ -47,6 +58,7 @@
         <option value="strong">Strong</option>
       </select>
     </div>
+    <button id="studio-btn" class="ghost" title="Refusal profile for this model">Studio</button>
     <button id="guard-btn" class="guard-btn" title="Protection layer history">
       <span class="shield" aria-hidden="true"></span> Guard <span id="guard-badge" class="badge" hidden>0</span>
     </button>

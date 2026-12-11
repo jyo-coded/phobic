@@ -12,6 +12,7 @@ pub mod app;
 pub mod catalog;
 pub mod download;
 pub mod engine;
+pub mod gguf;
 pub mod guard;
 pub mod hw;
 pub mod paths;
@@ -19,6 +20,7 @@ pub mod policy;
 pub mod profile;
 pub mod proxy;
 pub mod settings;
+pub mod studio;
 pub mod tools;
 
 pub use engine::Mode;

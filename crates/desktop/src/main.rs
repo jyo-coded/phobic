@@ -268,6 +268,27 @@ fn answer_approval(state: State<'_, AppState>, id: u64, answer: String) -> Res<(
     Ok(())
 }
 
+/// Builds a refusal profile for the current model. Stops the running session first: the GPU holds one model.
+#[tauri::command]
+async fn build_profile(app: AppHandle, state: State<'_, AppState>) -> Res<agentcore::studio::Outcome> {
+    if let Some(h) = state.turn.lock().unwrap().take() {
+        h.abort();
+    }
+    *state.agent.lock().await = None;
+    if let Some(s) = state.session.lock().await.take() {
+        s.engine.stop();
+    }
+    let st = app::status();
+    let m = st.model.as_deref().and_then(catalog::find).ok_or("Set up a model first.")?;
+    let hw = tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?;
+    let plan = app::plan(m, &hw, 0);
+    let handle = app.clone();
+    let sink: agentcore::studio::Sink = Arc::new(move |p| {
+        let _ = handle.emit("studio", p);
+    });
+    agentcore::studio::build(&agentcore::engine::model_path(m.file), m.sha256, plan.device, plan.full_gpu, sink).await.map_err(e)
+}
+
 #[tauri::command]
 async fn guard_history(state: State<'_, AppState>) -> Res<Vec<GuardEvent>> {
     match state.session.lock().await.as_ref() {
@@ -282,7 +303,7 @@ fn main() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             status, launch_args, purposes, save_answers, install_engine, scan_hardware, recommend, install_model, pick_folder,
-            start_session, set_mode, send, stop_turn, new_task, answer_approval, guard_history
+            start_session, set_mode, build_profile, send, stop_turn, new_task, answer_approval, guard_history
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

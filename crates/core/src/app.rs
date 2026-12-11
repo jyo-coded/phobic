@@ -175,7 +175,7 @@ pub async fn start_session(approver: Option<Approver>, workspace: PathBuf) -> Re
     let prof = profile::for_model(m.sha256).or_else(|| install_bundled_profile(m).ok().flatten());
     let engine = Engine::start(StartOptions {
         model: engine::model_path(m.file),
-        adapter: prof.as_ref().map(|p| p.adapter_path()),
+        adapters: prof.iter().map(|p| p.adapter_path()).collect(),
         device: plan.device.clone(),
         full_gpu: plan.full_gpu,
         context: plan.context,

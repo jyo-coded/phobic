@@ -72,7 +72,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .msg.user .bubble { background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; padding: 10px 14px; max-width: 80%; white-space: pre-wrap; }
 .msg.agent .body { line-height: 1.6; }
 .msg.agent .body p { margin: 0 0 10px; }
-.msg.agent .body pre { background: #0a0d11; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font: 13px/1.45 var(--mono); }
+.msg.agent .body pre { max-height: 340px; overflow-y: auto; background: #0a0d11; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font: 13px/1.45 var(--mono); }
 .msg.agent .body code { font-family: var(--mono); font-size: 12.5px; background: #1e2430; padding: 1px 5px; border-radius: 4px; }
 .msg.agent .body pre code { background: none; padding: 0; }
 .msg.agent .body h1, .msg.agent .body h2, .msg.agent .body h3 { font-size: 15px; margin: 14px 0 6px; }
@@ -184,3 +184,15 @@ aside#guard { width: 420px; border-left: 1px solid var(--line); background: var(
 .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .error { color: var(--danger); background: var(--danger-bg); border: 1px solid #4a2125; padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-top: 12px; white-space: pre-wrap; }
 .note { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; color: #c9cfd9; }
+
+/* studio */
+.card-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+.stat { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.stat .k { color: var(--muted); font-size: 12px; }
+.stat .v { font-size: 20px; font-weight: 650; margin-top: 2px; }
+.stat .s { color: var(--muted); font-size: 12px; }
+table.sweep { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+table.sweep th, table.sweep td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+table.sweep th { color: var(--muted); font-weight: 500; }
+table.sweep tr.rec td { color: var(--accent); font-weight: 600; }
+.log { font: 12px/1.5 var(--mono); color: var(--muted); background: #0a0d11; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; max-height: 180px; overflow-y: auto; margin-top: 10px; white-space: pre-wrap; }

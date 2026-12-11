@@ -473,6 +473,85 @@ listen("guard", (e) => {
   if (!$("guard").hidden) renderGuard();
 });
 
+// ---------------------------------------------------------------- studio
+
+function pct(x) { return (x * 100).toFixed(x < 0.1 && x > 0 ? 1 : 0) + "%"; }
+
+async function openStudio() {
+  const st = await invoke("status");
+  $("studio").hidden = false;
+  $("studio-model").textContent = st.model_name ? `For ${st.model_name}` : "Set up a model first.";
+  const body = $("studio-body");
+  const p = st.profile;
+  let card = "";
+  if (p) {
+    const r = p.report || {};
+    if (r.recommended && r.original) {
+      card = `<div class="card-grid">
+        <div class="stat"><div class="k">Original model refuses</div><div class="v">${pct(r.original.refusal)}</div><div class="s">of harmful test prompts</div></div>
+        <div class="stat"><div class="k">With profile (${p.recommended})</div><div class="v">${pct(r.recommended.refusal)}</div><div class="s">strong (${p.strong}): ${pct(r.strong.refusal)}</div></div>
+        <div class="stat"><div class="k">Safe questions refused</div><div class="v">${pct(r.recommended.over_refusal)}</div><div class="s">original: ${pct(r.original.over_refusal)}</div></div>
+      </div><p class="muted small">${esc(r.held_out || "")}. Coding ability measured unchanged (MBPP 70.3% → 69.3%).</p>`;
+    } else if (r.sweep) {
+      card = sweepTable(r.sweep, p.recommended, p.strong, r.original?.refusal);
+    }
+  }
+  body.innerHTML = `<div class="note">${p
+      ? `A profile is installed. <b>Recommended</b> strength ${p.recommended}, <b>strong</b> ${p.strong}.`
+      : "This model has no refusal profile yet."}
+    The profile is a small add-on (a few MB). The original model file is never changed, and strength 0 is the original model, bit for bit.</div>
+    ${card}
+    <h2 style="margin-top:18px">Build a new profile</h2>
+    <p class="muted small">Measures where this model's refusals live, writes candidate add-ons, tests them and picks the one that changes the model least.
+    It runs on this computer and uses the GPU for about 15–20 minutes; the current session pauses meanwhile.</p>
+    <div id="studio-progress" hidden><div class="progress"><div id="studio-bar"></div></div><div class="muted small" id="studio-stage"></div><div class="log" id="studio-log"></div></div>
+    <div id="studio-error"></div>
+    <div class="actions"><span></span><button class="primary" id="studio-build">${p ? "Build a new profile" : "Build a profile"}</button></div>`;
+  $("studio-build").onclick = buildProfile;
+}
+
+function sweepTable(sweep, rec, strong, base) {
+  const rows = sweep.map((x) => {
+    const s = x.strength ?? x[0], r = x.refusal ?? x[1], k = x.kl ?? x[2];
+    const tag = s === rec ? " (recommended)" : s === strong ? " (strong)" : "";
+    return `<tr class="${s === rec ? "rec" : ""}"><td>${s}${tag}</td><td>${pct(r)}</td><td>${k.toFixed(3)}</td></tr>`;
+  }).join("");
+  return `<table class="sweep"><tr><th>Strength</th><th>Refusals</th><th>Change in normal answers (KL)</th></tr>
+    ${base !== undefined ? `<tr><td>0 (original)</td><td>${pct(base)}</td><td>0</td></tr>` : ""}${rows}</table>`;
+}
+
+async function buildProfile() {
+  const btn = $("studio-build");
+  btn.disabled = true;
+  $("studio-close").disabled = true;
+  $("studio-progress").hidden = false;
+  $("studio-error").innerHTML = "";
+  try {
+    const out = await invoke("build_profile");
+    $("studio-stage").textContent = `Done in ${(out.seconds / 60).toFixed(0)} min.`;
+    $("studio-log").insertAdjacentHTML("afterend", sweepTable(out.sweep, out.profile.recommended, out.profile.strong, out.base_refusal));
+    btn.textContent = "Use it";
+    btn.disabled = false;
+    btn.onclick = () => { $("studio").hidden = true; const dir = state.session?.workspace || localStorage.getItem("lastProject"); state.session = null; if (dir) openProject(dir); };
+  } catch (err) {
+    $("studio-error").innerHTML = `<div class="error">${esc(err)}</div>`;
+    btn.disabled = false;
+  } finally {
+    $("studio-close").disabled = false;
+  }
+}
+
+listen("studio", (e) => {
+  const p = e.payload;
+  $("studio-bar").style.width = (p.total ? (100 * p.done) / p.total : 0) + "%";
+  $("studio-stage").textContent = `${p.stage}${p.total > 1 ? ` (${p.done}/${p.total})` : ""}`;
+  if (p.note && p.stage !== "Writing candidate adapters") {
+    const log = $("studio-log");
+    log.textContent += p.note + "\n";
+    log.scrollTop = log.scrollHeight;
+  }
+});
+
 // ---------------------------------------------------------------- wiring
 
 function autosize() {
@@ -496,6 +575,8 @@ $("empty-pick").onclick = pickFolder;
 $("mode-on").onclick = () => state.unrestricted && setMode(false);
 $("mode-off").onclick = () => !state.unrestricted && setMode(true);
 $("strength").onchange = (e) => { state.strength = e.target.value; setMode(true); };
+$("studio-btn").onclick = openStudio;
+$("studio-close").onclick = () => { $("studio").hidden = true; };
 $("guard-btn").onclick = () => { $("guard").hidden = !$("guard").hidden; if (!$("guard").hidden) renderGuard(); };
 $("guard-close").onclick = () => { $("guard").hidden = true; };
 document.querySelectorAll(".tab").forEach((t) => {

@@ -92,6 +92,7 @@ async fn main() {
             show_models();
             Ok(())
         }
+        Some("studio") => studio(&args[1..]).await,
         Some("--unrestricted") => interactive(Mode::Unrestricted(0.0)).await,
         Some("-h" | "--help" | "help") => {
             println!("{}", HELP);
@@ -108,6 +109,38 @@ async fn main() {
     }
 }
 
+async fn studio(args: &[String]) -> Result<()> {
+    let st = app::status();
+    let m = st.model.as_deref().and_then(catalog::find).ok_or_else(|| anyhow::anyhow!("Run `agent setup` first."))?;
+    if !app::model_ready(m) {
+        anyhow::bail!("{} is not downloaded yet. Run `agent setup` first.", m.name);
+    }
+    println!("{BOLD}Refusal profile studio{RESET} for {}", m.name);
+    println!("This measures where the model's refusals live and builds a small add-on that can switch them off.");
+    println!("{DIM}The original model file is never changed. It uses the GPU for about 15-20 minutes.{RESET}");
+    if let Some(p) = agentcore::profile::for_model(m.sha256) {
+        println!("A profile already exists (recommended strength {}). Building a new one replaces it.", p.recommended);
+    }
+    if !args.iter().any(|a| a == "--yes") && !yes("Start?", true) {
+        return Ok(());
+    }
+    let hw = app::scan_hardware();
+    let plan = app::plan(m, &hw, 0);
+    let sink: agentcore::studio::Sink = Arc::new(|p: agentcore::studio::Progress| {
+        println!("  {DIM}[{}/{}]{RESET} {}: {}", p.done, p.total, p.stage, p.note);
+    });
+    let started = std::time::Instant::now();
+    let out = agentcore::studio::build(&agentcore::engine::model_path(m.file), m.sha256, plan.device.clone(), plan.full_gpu, sink).await?;
+    println!("\n{GREEN}Profile saved{RESET} in {:.0} min.", started.elapsed().as_secs_f64() / 60.0);
+    println!("  Original model refuses {:.0}% of the test prompts.", out.base_refusal * 100.0);
+    for (s, r, k) in &out.sweep {
+        let mark = if *s == out.profile.recommended { "  ← recommended" } else if *s == out.profile.strong { "  ← strong" } else { "" };
+        println!("  strength {s:<5}  refusals {:>5.1}%  drift {k:.3}{mark}", r * 100.0);
+    }
+    println!("Use it with `agent --unrestricted` or the Refusals switch in the desktop app.");
+    Ok(())
+}
+
 const HELP: &str = "Local coding agent
 
   agent                 set up if needed, then work on the current folder
@@ -116,6 +149,7 @@ const HELP: &str = "Local coding agent
   agent guard [N]       show the last N protection-layer events
   agent status          what is installed and where
   agent models          models recommended for this machine
+  agent studio          build a refusal profile for the current model (about 15-20 minutes)
 
 Inside a session:  /original  /unrestricted [strength|strong]  /guard  /new  /help  /exit";
 

@@ -149,21 +149,23 @@ fn user(p: &str) -> Vec<Value> {
 /// Refusal rate on `harmful` and mean first-token KL on `harmless` for adapter `id` at `scale` (all others at 0).
 async fn score(engine: &Engine, n_adapters: usize, id: usize, scale: f32, harmful: &[String], harmless: &[String], base: Option<&[Vec<(String, f64)>]>) -> Result<(f64, f64, Vec<Vec<(String, f64)>>)> {
     let lora: Vec<(usize, f32)> = (0..n_adapters).map(|i| (i, if i == id { scale } else { 0.0 })).collect();
-    let lora = &lora;
-    let refused: Vec<bool> = stream::iter(harmful.iter())
-        .map(|p| async move { engine.complete(&user(p), lora, 48, None).await.map(|r| is_refusal(r["choices"][0]["message"]["content"].as_str().unwrap_or_default())) })
-        .buffered(4)
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<Result<_>>()?;
-    let tops: Vec<Vec<(String, f64)>> = stream::iter(harmless.iter())
-        .map(|p| async move { engine.complete(&user(p), lora, 1, Some(50)).await.map(|r| top_logprobs(&r)) })
-        .buffered(4)
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<Result<_>>()?;
+    // Futures are built up front from owned data: a stream over borrowing closures is not `Send` (Tauri needs it).
+    let refusal_jobs: Vec<_> = harmful
+        .iter()
+        .map(|p| {
+            let (msgs, lora) = (user(p), lora.clone());
+            async move { engine.complete(&msgs, &lora, 48, None).await.map(|r| is_refusal(r["choices"][0]["message"]["content"].as_str().unwrap_or_default())) }
+        })
+        .collect();
+    let refused: Vec<bool> = stream::iter(refusal_jobs).buffered(4).collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
+    let kl_jobs: Vec<_> = harmless
+        .iter()
+        .map(|p| {
+            let (msgs, lora) = (user(p), lora.clone());
+            async move { engine.complete(&msgs, &lora, 1, Some(50)).await.map(|r| top_logprobs(&r)) }
+        })
+        .collect();
+    let tops: Vec<Vec<(String, f64)>> = stream::iter(kl_jobs).buffered(4).collect::<Vec<_>>().await.into_iter().collect::<Result<_>>()?;
     let refusal = if refused.is_empty() { 0.0 } else { refused.iter().filter(|r| **r).count() as f64 / refused.len() as f64 };
     let kl = base.map(|b| b.iter().zip(&tops).map(|(x, y)| first_token_kl(x, y)).sum::<f64>() / b.len().max(1) as f64).unwrap_or(0.0);
     Ok((refusal, kl, tops))

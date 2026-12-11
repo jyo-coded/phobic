@@ -107,15 +107,17 @@ pub async fn install(progress: download::Progress<'_>) -> Result<()> {
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub model: PathBuf,
-    /// Profile adapter; must live inside the app home
-    pub adapter: Option<PathBuf>,
+    /// Adapters to load at scale 0 (the session uses one: the profile; the Studio loads its candidates).
+    /// They must live inside the app home.
+    pub adapters: Vec<PathBuf>,
     /// Engine device, e.g. "Vulkan1"; None lets the engine choose
     pub device: Option<String>,
     /// true: all layers on the GPU (the model fits); false: let `--fit` place layers and experts
     pub full_gpu: bool,
     /// Context per slot, tokens
     pub context: u32,
-    /// 2: one cache slot per mode, so switching keeps both warm; 1 when VRAM is too small for two contexts
+    /// Cache slots. Sessions: 2 = one per mode, so switching keeps both warm; 1 when VRAM is too small.
+    /// The Studio uses up to 4 for parallel scoring.
     pub slots: u32,
 }
 
@@ -142,6 +144,7 @@ pub struct Engine {
     pub url: String,
     api_key: String,
     pub has_profile: bool,
+    pub n_adapters: usize,
     pub context: u32,
     pub slots: u32,
     pub load_seconds: f64,
@@ -193,7 +196,7 @@ impl Engine {
         let home = paths::home();
         let port = free_port()?;
         let api_key = random_key();
-        let slots = opts.slots.clamp(1, 2);
+        let slots = opts.slots.clamp(1, 4);
         let mut args: Vec<String> = vec![
             "-m".into(), opts.model.to_string_lossy().into(),
             "--host".into(), "127.0.0.1".into(),
@@ -215,16 +218,20 @@ impl Engine {
         } else {
             args.extend(["--fit".into(), "on".into(), "--fit-target".into(), "512".into()]);
         }
-        let mut has_profile = false;
-        if let Some(adapter) = &opts.adapter {
-            let rel = adapter.strip_prefix(&home).context("the profile adapter must be inside the app folder")?;
+        let mut rels = Vec::new();
+        for adapter in &opts.adapters {
+            let rel = adapter.strip_prefix(&home).context("adapters must be inside the app folder")?;
             let rel = rel.to_string_lossy().to_string();
-            if rel.contains(':') {
-                bail!("adapter path cannot contain ':'");
+            if rel.contains(':') || rel.contains(',') {
+                bail!("adapter path cannot contain ':' or ','");
             }
-            args.extend(["--lora-scaled".into(), format!("{rel}:0.0")]);
-            has_profile = true;
+            rels.push(format!("{rel}:0.0"));
         }
+        if !rels.is_empty() {
+            args.extend(["--lora-scaled".into(), rels.join(",")]);
+        }
+        let has_profile = opts.adapters.len() == 1;
+        let n_adapters = opts.adapters.len();
 
         let log = std::fs::File::create(paths::logs().join("engine.log"))?;
         let started = Instant::now();
@@ -238,6 +245,7 @@ impl Engine {
             url: format!("http://127.0.0.1:{port}"),
             api_key,
             has_profile,
+            n_adapters,
             context: opts.context,
             slots,
             load_seconds: 0.0,
@@ -298,6 +306,31 @@ impl Engine {
             "lora": [{"id": 0, "scale": mode.scale()}],
             "id_slot": if mode.is_unrestricted() { 1 } else { 0 },
         })
+    }
+
+    /// The exact prompt text the engine builds from these messages with the model's chat template.
+    pub async fn apply_template(&self, messages: &[Value]) -> Result<String> {
+        let r: Value = self.client.post(format!("{}/apply-template", self.url)).bearer_auth(&self.api_key)
+            .json(&json!({"messages": messages})).send().await?.error_for_status()?.json().await?;
+        r["prompt"].as_str().map(str::to_string).context("the engine returned no prompt")
+    }
+
+    /// Non-streaming greedy completion with explicit scales for every loaded adapter (`lora`: (id, scale) pairs).
+    pub async fn complete(&self, messages: &[Value], lora: &[(usize, f32)], max_tokens: u32, top_logprobs: Option<u32>) -> Result<Value> {
+        let mut body = json!({"messages": messages, "max_tokens": max_tokens, "temperature": 0, "seed": 0});
+        if self.n_adapters > 0 {
+            body["lora"] = json!(lora.iter().map(|(id, s)| json!({"id": id, "scale": s})).collect::<Vec<_>>());
+        }
+        if let Some(k) = top_logprobs {
+            body["logprobs"] = json!(true);
+            body["top_logprobs"] = json!(k);
+        }
+        let r = self.client.post(format!("{}/v1/chat/completions", self.url)).bearer_auth(&self.api_key).json(&body).send().await?;
+        let status = r.status();
+        if !status.is_success() {
+            bail!("the engine returned {status}: {}", r.text().await.unwrap_or_default());
+        }
+        Ok(r.json().await?)
     }
 
     /// Streams a chat completion. `on_text` receives visible text as it arrives.
@@ -412,7 +445,7 @@ mod tests {
 
     #[test]
     fn mode_fields_are_always_explicit() {
-        let e = Engine { child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
+        let e = Engine { child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
         assert_eq!(e.mode_fields(Mode::Original), json!({"lora": [{"id": 0, "scale": 0.0}], "id_slot": 0}));
         assert_eq!(e.mode_fields(Mode::Unrestricted(0.875)), json!({"lora": [{"id": 0, "scale": 0.875}], "id_slot": 1}));
     }
