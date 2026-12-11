@@ -12,3 +12,6 @@ dist/
 
 # Rust build output
 /target/
+
+# Ready-made refusal profiles ship with the app
+!assets/profiles/*.gguf

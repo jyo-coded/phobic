@@ -27,3 +27,12 @@ opt-level = 3
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Dev builds without debug info or incremental caches: the dev machine is short on disk (debug info for the
+# Tauri tree alone is gigabytes).
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 1

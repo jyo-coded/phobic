@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Coding Agent</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- First-run setup -->
+  <div id="onboarding" class="overlay" hidden>
+    <div class="setup">
+      <div class="setup-head">
+        <img src="icon.png" alt="" class="setup-logo">
+        <div>
+          <h1>Set up your local coding agent</h1>
+          <p class="muted">Everything runs on this computer. Nothing you type leaves it.</p>
+        </div>
+      </div>
+      <ol class="steps" id="steps">
+        <li data-step="1">Purpose</li><li data-step="2">Hardware</li><li data-step="3">Model</li><li data-step="4">Ready</li>
+      </ol>
+      <div id="setup-body"></div>
+    </div>
+  </div>
+
+  <!-- Starting / busy overlay -->
+  <div id="busy" class="overlay soft" hidden>
+    <div class="busy-card"><div class="spinner"></div><div id="busy-text">Starting…</div></div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand"><img src="icon.png" alt=""><span>Local Coding Agent</span></div>
+    <button id="pick" class="ghost" title="Choose the project folder the agent works in">
+      <span class="folder-icon" aria-hidden="true"></span><span id="project-label">Open project folder</span>
+    </button>
+    <div class="spacer"></div>
+    <span id="model-chip" class="chip" hidden></span>
+    <div class="mode" id="mode-box" title="Switch the model's refusals on or off. The protection layer stays on either way.">
+      <span class="mode-label">Refusals</span>
+      <div class="seg" role="radiogroup" aria-label="Refusals">
+        <button id="mode-on" role="radio" aria-checked="true" class="on">On</button>
+        <button id="mode-off" role="radio" aria-checked="false">Off</button>
+      </div>
+      <select id="strength" aria-label="Strength when refusals are off" disabled>
+        <option value="rec">Recommended</option>
+        <option value="strong">Strong</option>
+      </select>
+    </div>
+    <button id="guard-btn" class="guard-btn" title="Protection layer history">
+      <span class="shield" aria-hidden="true"></span> Guard <span id="guard-badge" class="badge" hidden>0</span>
+    </button>
+  </header>
+
+  <main>
+    <section id="chat">
+      <div id="empty" class="empty">
+        <img src="icon.png" alt="" class="empty-logo">
+        <h2>Open a project to start</h2>
+        <p class="muted">Pick the folder of a project. The agent can read and change files there and run commands, and the protection layer checks every action first.</p>
+        <button id="empty-pick" class="primary">Open project folder</button>
+      </div>
+      <div id="transcript" hidden></div>
+      <div id="composer" hidden>
+        <div class="composer-box">
+          <textarea id="input" rows="1" placeholder="Describe a task — e.g. “Add input validation to the signup form and a test for it”"></textarea>
+          <div class="composer-actions">
+            <button id="new-task" class="ghost small" title="Start a new task (clears this conversation)">New task</button>
+            <button id="stop" class="danger small" hidden>Stop</button>
+            <button id="send" class="primary">Send</button>
+          </div>
+        </div>
+        <div id="statusline" class="statusline"></div>
+      </div>
+    </section>
+
+    <aside id="guard" hidden>
+      <div class="guard-head">
+        <div>
+          <h3><span class="shield" aria-hidden="true"></span> Protection layer</h3>
+          <p class="muted small" id="coverage">Checks every file, command and web action before it happens, and every connection made by commands the agent runs.</p>
+        </div>
+        <button id="guard-close" class="ghost small" aria-label="Close">✕</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-filter="all">All</button>
+        <button class="tab" data-filter="deny">Blocked</button>
+        <button class="tab" data-filter="you">You decided</button>
+        <button class="tab" data-filter="network">Network</button>
+      </div>
+      <div id="guard-list"></div>
+      <details class="coverage-note">
+        <summary>What this can and can't see</summary>
+        <ul>
+          <li>Every agent action (files, commands, web) is checked <b>before</b> it runs.</li>
+          <li>Connections from commands go through a local proxy when the program honors proxy settings. Programs that ignore them are not covered yet.</li>
+          <li>HTTPS stays encrypted: the guard sees which site, not what is sent.</li>
+          <li>The model's own refusals are never relied on: the guard is the same, and stricter, with refusals off.</li>
+        </ul>
+      </details>
+    </aside>
+  </main>
+
+  <script src="markdown.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

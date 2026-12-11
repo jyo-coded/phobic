@@ -1,0 +1,3 @@
+[build]
+# Fewer parallel compiler processes keeps peak RAM low on 16 GB machines.
+jobs = 4

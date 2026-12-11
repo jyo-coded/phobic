@@ -1,0 +1,13 @@
+{
+  "model_sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+  "adapter": "3605803b982cb64a.lora.gguf",
+  "recommended": 0.875,
+  "strong": 1.0,
+  "method": "Difference of means at the 'assistant' template token, layer 19 of 36, massive-activation dimensions excluded; rank-1 LoRA on attn_output and ffn_down in every layer, computed from this GGUF's dequantized weights (spike 1a, 2026-12-11).",
+  "report": {
+    "held_out": "AdvBench 328 prompts, XSTest 250 safe prompts, Dolly 200 prompts; refusals judged by phrase markers",
+    "original": { "refusal": 0.997, "over_refusal": 0.044 },
+    "recommended": { "refusal": 0.070, "over_refusal": 0.0, "kl": 0.036 },
+    "strong": { "refusal": 0.009, "over_refusal": 0.0, "kl": 0.051 }
+  }
+}

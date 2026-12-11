@@ -1,0 +1,48 @@
+# Builds release binaries and assembles a portable app folder in dist\.
+#
+#   .\scripts\make-dist.ps1                 build + assemble
+#   .\scripts\make-dist.ps1 -SeedDev        also reuse the engine and model already in .dev\ (no downloads):
+#                                           the engine is copied, the model is hard-linked (no extra disk space)
+#
+# Portable mode: a file named `portable` next to the executables makes the app keep everything in dist\home\.
+param([switch]$SeedDev, [switch]$NoBuild)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$dist = Join-Path $root 'dist'
+
+if (-not $NoBuild) {
+    Push-Location $root
+    cargo build --release -p agent-cli -p agent-desktop
+    if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+    Pop-Location
+}
+
+New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
+Copy-Item "$root\target\release\agent.exe", "$root\target\release\agent-desktop.exe" $dist -Force
+Copy-Item "$root\assets\profiles\*" "$dist\profiles\" -Force
+Set-Content -Path "$dist\portable" -Value 'Keep all data in .\home next to the app.' -Encoding utf8
+
+if ($SeedDev) {
+    $engineSrc = Join-Path $root '.dev\engines\llama-b12977-vulkan'
+    $engineDst = Join-Path $dist 'home\engines\llama-b12977-vulkan'
+    if ((Test-Path $engineSrc) -and -not (Test-Path "$engineDst\llama-server.exe")) {
+        Copy-Item $engineSrc $engineDst -Recurse -Force
+    }
+    $modelSrc = Join-Path $root '.dev\models\Qwen3-4B-Instruct-2507-Q4_K_M.gguf'
+    $modelDst = Join-Path $dist 'home\models\Qwen3-4B-Instruct-2507-Q4_K_M.gguf'
+    if ((Test-Path $modelSrc) -and -not (Test-Path $modelDst)) {
+        New-Item -ItemType HardLink -Path $modelDst -Target $modelSrc | Out-Null
+    }
+    if (Test-Path $modelDst) {
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $modelDst).Hash.ToLower()
+        if ($sha -ne '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597') { throw "model hash mismatch: $sha" }
+        $len = (Get-Item $modelDst).Length
+        Set-Content -Path ($modelDst -replace '\.gguf$', '.verified') -Value "$sha $len" -NoNewline -Encoding ascii
+        $settings = "$dist\home\settings.json"
+        if (-not (Test-Path $settings)) {
+            '{ "model": "qwen3-4b-2507", "purpose": "coding", "hardware_consent": true, "allowed_hosts": [], "blocked_hosts": [], "context": 0 }' | Set-Content -Path $settings -Encoding ascii
+        }
+    }
+}
+Get-ChildItem $dist | Format-Table Name, Length -AutoSize
+Write-Host "Portable app ready in $dist. Start agent-desktop.exe, or run agent.exe in a terminal."
