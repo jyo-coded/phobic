@@ -15,6 +15,7 @@ pub mod engine;
 pub mod gguf;
 pub mod guard;
 pub mod hw;
+pub mod job;
 pub mod paths;
 pub mod policy;
 pub mod profile;

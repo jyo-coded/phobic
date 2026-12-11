@@ -1,4 +1,28 @@
-# Phased plan (draft 1, 2026-12-11)
+# Phased plan (draft 1, 2026-12-11; status updated 2026-12-12)
+
+## Status on 2026-12-12
+
+| Phase | State |
+|---|---|
+| 0 Foundations | **Done** |
+| 1a Toggle spike | **Done**: all gates pass; held-out results in [spike-1a.md](../spikes/toggle/reports/spike-1a.md) |
+| 1b Heretic interop | Not started (our own Studio now covers the main path) |
+| 1c Windows guard | **Level 1 built and red-teamed**: policy, approvals, proxy, Job Objects. Level 2 (OS-enforced network) not started: it needs one admin step |
+| 1d Agent harness | **Built**; fixes a failing test suite end to end. The OpenCode baseline comparison is still to run |
+| 1e Big models | Not started (needs ~15 GB free disk) |
+| 2 Core platform | **Done** for Windows: hardware, catalog, verified downloads, engine, toggle, memory plan |
+| 3 Agent + Guard | **Done** at Level 1 |
+| 4 Studio | **Built in Rust**: GGUF reader verified against gguf-py, candidate adapters, scoring, strength sweep; CLI `agent studio` and the desktop Studio panel. Dense models only |
+| 5 Desktop | **Built**: onboarding, chat, toggle, approvals, Guard history, Studio |
+| 6 Breadth | Not started |
+
+**Next, in order:**
+1. Level 2 network enforcement (sandbox account plus firewall rule, or MXC).
+2. The OpenCode baseline benchmark.
+3. A judged refusal check in the Studio.
+4. MoE support in the Studio.
+5. colibri.
+6. macOS and Linux.
 
 Each phase ends with a gate: measured results recorded in [benchmarks.md](benchmarks.md) and a short review. No phase starts on top of an unproven assumption.
 

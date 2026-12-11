@@ -164,6 +164,11 @@ impl Tools {
             Err(e) => return err(format!("Could not start the shell: {e}")),
         };
         let pid = child.id();
+        // the whole process tree lives in a job: when this function returns (or times out), anything left is killed
+        let job = crate::job::Job::new();
+        if let (Some(j), Some(p)) = (&job, pid) {
+            j.assign(p);
+        }
         match tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output()).await {
             Ok(Ok(out)) => {
                 let mut text = String::from_utf8_lossy(&out.stdout).to_string();

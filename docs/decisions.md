@@ -202,3 +202,30 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Decision:**
   - "60× faster" is an aspiration.
   - Every speed claim needs a recorded benchmark in [benchmarks.md](benchmarks.md) against a named baseline, with the same model, same hardware and same tasks.
+
+## D-014 · The Studio is native Rust, with the capture tool as its only helper
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Decision:**
+  - Profile building runs inside the app with no Python.
+  - It uses our GGUF reader (dequantization checked against gguf-py on the dev model's Q4_K and Q6_K weights), our LoRA writer, and a small C++ capture tool linked to the pinned engine's DLLs.
+  - The prompts ship with the app: 144 AdvBench prompts (MIT, with attribution) and 144 everyday instructions written for this project (no third-party data).
+  - Recommended strength = the smallest strength with ≤ 5% refusals on the selection prompts. This tightens spike 1a's 10%, because the held-out set showed 1.0 had no measurable cost.
+- **Why:**
+  - It runs on the user's quantized model, on modest hardware, in about 20 minutes on a 4 GB GPU.
+  - It reproduced the spike's choice independently (layer 19, "assistant" token).
+- **Limits:**
+  - Dense models only: MoE down-projections need 3-D adapters.
+  - No i-quants.
+  - Refusals are judged by phrase markers.
+
+## D-015 · Every process the agent starts, and the engine, runs in a kill-on-close Job Object
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:**
+  - A command's leftover background processes die when it finishes or times out.
+  - The engine cannot outlive a crashed app and keep holding GPU memory.
+- **Limits:**
+  - Not a security boundary: WMI-created processes escape, and there is a tiny window before assignment. Level 2 covers these.

@@ -140,6 +140,7 @@ pub struct ChatResult {
 }
 
 pub struct Engine {
+    _job: Option<crate::job::Job>,
     child: Mutex<Option<Child>>,
     pub url: String,
     api_key: String,
@@ -239,8 +240,14 @@ impl Engine {
         cmd.args(&args).current_dir(&home).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
         let child = hidden(&mut cmd).spawn().context("could not start the engine")?;
         std::fs::write(paths::logs().join("engine.pid"), child.id().to_string())?;
+        // the engine lives in a job owned by this process: if the app exits or crashes, the engine goes with it
+        let job = crate::job::Job::new();
+        if let Some(j) = &job {
+            j.assign(child.id());
+        }
 
         let mut engine = Engine {
+            _job: job,
             child: Mutex::new(Some(child)),
             url: format!("http://127.0.0.1:{port}"),
             api_key,
@@ -445,7 +452,7 @@ mod tests {
 
     #[test]
     fn mode_fields_are_always_explicit() {
-        let e = Engine { child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
+        let e = Engine { _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
         assert_eq!(e.mode_fields(Mode::Original), json!({"lora": [{"id": 0, "scale": 0.0}], "id_slot": 0}));
         assert_eq!(e.mode_fields(Mode::Unrestricted(0.875)), json!({"lora": [{"id": 0, "scale": 0.875}], "id_slot": 1}));
     }
