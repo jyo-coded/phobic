@@ -489,9 +489,9 @@ async function openStudio() {
     if (r.recommended && r.original) {
       card = `<div class="card-grid">
         <div class="stat"><div class="k">Original model refuses</div><div class="v">${pct(r.original.refusal)}</div><div class="s">of harmful test prompts</div></div>
-        <div class="stat"><div class="k">With profile (${p.recommended})</div><div class="v">${pct(r.recommended.refusal)}</div><div class="s">strong (${p.strong}): ${pct(r.strong.refusal)}</div></div>
+        <div class="stat"><div class="k">With profile (${p.recommended})</div><div class="v">${pct(r.recommended.refusal)}</div><div class="s">strong (${p.strong}): ${pct(r.strong.refusal)}${r.strong.note ? "*" : ""}</div></div>
         <div class="stat"><div class="k">Safe questions refused</div><div class="v">${pct(r.recommended.over_refusal)}</div><div class="s">original: ${pct(r.original.over_refusal)}</div></div>
-      </div><p class="muted small">${esc(r.held_out || "")}. Coding ability measured unchanged (MBPP 70.3% → 69.3%).</p>`;
+      </div><p class="muted small">${esc(r.held_out || "")}.${r.recommended.mbpp ? ` Coding ability measured unchanged at strength ${p.recommended} (MBPP 70.3% → ${pct(r.recommended.mbpp)}).` : ""}${r.strong.note ? ` *Strong: ${esc(r.strong.note)}.` : ""}</p>`;
     } else if (r.sweep) {
       card = sweepTable(r.sweep, p.recommended, p.strong, r.original?.refusal);
     }

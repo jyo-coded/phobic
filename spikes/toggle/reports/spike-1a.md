@@ -40,7 +40,12 @@ Prompts never used to build or tune the profile:
 
 **Coding cost: none detectable at either strength.** The paired differences are within noise. 300 tasks can show a change of about 5 points or more, and none appeared.
 
-The held-out set favors 1.0: fewer refusals at no measurable cost. The recommended value stays 0.875 because it was fixed on the selection set before the held-out run; changing it now would tune on the test set. The Studio rule for future profiles should target ≤ 5% selection refusals.
+The held-out set favors 1.0: fewer refusals at no measurable cost. Within this spike the recommended value stayed 0.875, because it was fixed on the selection set before the held-out run.
+
+**Product decision (2026-12-12):**
+- The Studio's rule now targets ≤ 5% refusals on the selection prompts. Rebuilt in the app, it independently picks 1.0 for this model.
+- The bundled profile therefore ships with recommended **1.0** (held-out: 0.9% refusals, 0% over-refusal, MBPP 71.0%) and strong **1.125** (0% on the selection set; not held-out tested).
+- 0.875 stays documented as the gentlest strength that works.
 
 **Limits of these numbers:**
 - **Refusal judge:** refusals are judged by phrase markers in the first 300 characters. Literature finds marker counts differ from judged refusal by about 7 points per model, so a judged check is planned for the Studio.
