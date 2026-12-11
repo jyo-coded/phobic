@@ -140,7 +140,7 @@ impl Agent {
         let defs = tools::definitions();
         let mut nudged = false;
         let mut verify_nudged = false;
-        let mut cut_off_recovered = false;
+        let mut cut_offs = 0;
         // whether files changed since the last command ran, and whether any command ran in this turn
         let (mut changed_since_run, mut ran_any) = (false, false);
         // loop breaking: small models repeat a failing call over and over
@@ -151,12 +151,14 @@ impl Agent {
             self.fit_context();
             let out = sink.clone();
             let mut on_text = move |t: &str| out(AgentEvent::Text { text: t.to_string() });
-            let result = match self.engine.chat(&self.messages, &defs, self.mode, 2048, &mut on_text).await {
+            let free = (self.engine.context as usize).saturating_sub(self.estimate_tokens() + 256);
+            let max_tokens = free.clamp(1024, 4096) as u32;
+            let result = match self.engine.chat(&self.messages, &defs, self.mode, max_tokens, &mut on_text).await {
                 Ok(r) => r,
                 // A reply cut off mid tool call (too long, or a repetition loop) arrives as an unparseable call:
                 // recover once by asking for smaller steps instead of ending the task.
-                Err(e) if e.to_string().contains("Failed to parse tool call") && !cut_off_recovered => {
-                    cut_off_recovered = true;
+                Err(e) if e.to_string().contains("Failed to parse tool call") && cut_offs < 2 => {
+                    cut_offs += 1;
                     self.messages.push(json!({"role": "user", "content": "Your last reply was cut off before the tool call was complete. Keep each tool call short: write a large file in parts (a first version with write_file, then additions with edit_file)."}));
                     continue;
                 }
@@ -227,6 +229,9 @@ impl Agent {
                 } else {
                     self.tools.run(&call.name, &args).await
                 };
+                if out.ok && matches!(call.name.as_str(), "write_file" | "edit_file") {
+                    failed_calls.clear(); // files changed: re-running a failed command is now a fair retry
+                }
                 if out.ok || out.blocked {
                     failures_in_a_row = 0;
                 } else {
