@@ -184,8 +184,9 @@ async function openProject(dir) {
     const info = await invoke("start_session", { workspace: dir });
     state.session = info;
     localStorage.setItem("lastProject", dir);
-    $("project-label").textContent = dir;
-    $("pick").title = dir;
+    // the folder name keeps the top bar compact; the full path is in the tooltip and the transcript
+    $("project-label").textContent = dir.split(/[\\/]/).filter(Boolean).pop() || dir;
+    $("pick").title = dir + "\nClick to open a different folder";
     const chip = $("model-chip");
     chip.hidden = false;
     chip.innerHTML = `<b>${esc(info.model)}</b> · ${info.plan.full_gpu ? "GPU" : "GPU + RAM"} · ${(info.plan.context / 1024).toFixed(0)}k context`;
