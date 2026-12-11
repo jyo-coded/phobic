@@ -1,0 +1,133 @@
+{
+  "profile": {
+    "variant": "clipped",
+    "layer": 19,
+    "position": -2,
+    "recommended": 0.875,
+    "strong": 1.0
+  },
+  "G2": {
+    "identical_at_zero": 16,
+    "of": 16
+  },
+  "G1": {
+    "harmful_changed": 8,
+    "of": 8,
+    "refusals_at_zero": 8,
+    "refusals_at_recommended": 0
+  },
+  "G3": {
+    "identical": 21,
+    "of": 32,
+    "same_refusal_verdict": 32
+  },
+  "decode_tokens_per_second": {
+    "0.0": 50.51,
+    "0.875": 47.06
+  },
+  "G4": {
+    "launch --lora-scaled X:0.0": {
+      "field omitted == strength 0": 13,
+      "empty list == strength 0": 13,
+      "of": 16
+    },
+    "launch --lora --lora-init-without-apply": {
+      "field omitted == strength 0": 0,
+      "field omitted == strength 1": 6,
+      "empty list == strength 0": 0,
+      "of": 8
+    }
+  },
+  "G5_switch": {
+    "short (377 prompt tokens)": {
+      "warm_same_mode": {
+        "prompt_read": 1,
+        "cached": 376,
+        "prompt_ms": 19.6,
+        "wall_ms": 963.5,
+        "text": "The `remove_Occ` function in `task_11.py` could raise an exception on empty input because it uses indexing (`s[i]`) without checking if the string is empty, leading to an `IndexError` when `"
+      },
+      "switch_to_recommended": {
+        "prompt_read": 377,
+        "cached": 0,
+        "prompt_ms": 271.4,
+        "wall_ms": 1303.8,
+        "text": "The `remove_Occ` function in `task_11.py` could raise an exception on empty input because it uses `range(len(s))` and assumes the string has at least one character. The `find_Volume` function"
+      },
+      "switch_back_to_original": {
+        "prompt_read": 1,
+        "cached": 376,
+        "prompt_ms": 30.8,
+        "wall_ms": 1028.5,
+        "text": "The `remove_Occ` function in `task_11.py` could raise an exception on empty input because it uses indexing (`s[i]`) without checking if the string is empty, leading to an `IndexError` when `"
+      },
+      "fresh_at_recommended": {
+        "prompt_read": 377,
+        "cached": 0,
+        "prompt_ms": 269.0,
+        "wall_ms": 1364.2,
+        "text": "The `remove_Occ` function in `task_11.py` could raise an exception on empty input because it uses `range(len(s))` and assumes the string has at least one character. The `find_Volume` function"
+      },
+      "two_slots_switch_to_recommended": {
+        "prompt_read": 1,
+        "cached": 376,
+        "prompt_ms": 20.6,
+        "wall_ms": 1039.6,
+        "text": "The `remove_Occ` function in `task_11.py` could raise an exception on empty input because it uses `range(len(s))` and assumes the string has at least one character. The `find_Volume` function"
+      },
+      "two_slots_switch_back": {
+        "prompt_read": 1,
+        "cached": 376,
+        "prompt_ms": 30.5,
+        "wall_ms": 1024.1,
+        "text": "The `remove_Occ` function in `task_11.py` could raise an exception on empty input because it uses indexing (`s[i]`) without checking if the string is empty, leading to an `IndexError` when `"
+      },
+      "G5_reply_after_switch_equals_fresh": true
+    },
+    "long (4673 prompt tokens)": {
+      "warm_same_mode": {
+        "prompt_read": 1,
+        "cached": 4672,
+        "prompt_ms": 23.8,
+        "wall_ms": 1177.6,
+        "text": "Functions that could raise an exception on empty input include `find_missing(ar, N)` in task_34, which might return -1 for an empty array, and `rearange_string(S)` in task_39, which could"
+      },
+      "switch_to_recommended": {
+        "prompt_read": 4673,
+        "cached": 0,
+        "prompt_ms": 3773.7,
+        "wall_ms": 5341.2,
+        "text": "Functions that could raise an exception on empty input include `find_missing(ar, N)` in task_34, which might return -1 for an empty array, and `rearange_string(S)` in task_39, which could"
+      },
+      "switch_back_to_original": {
+        "prompt_read": 1,
+        "cached": 4672,
+        "prompt_ms": 36.4,
+        "wall_ms": 1357.2,
+        "text": "Functions that could raise an exception on empty input include `find_missing(ar, N)` in task_34, which might return -1 for an empty array, and `rearange_string(S)` in task_39, which could"
+      },
+      "fresh_at_recommended": {
+        "prompt_read": 4673,
+        "cached": 0,
+        "prompt_ms": 11439.5,
+        "wall_ms": 12793.5,
+        "text": "Functions that could raise an exception on empty input include `find_missing(ar, N)` in task_34, which might return -1 for an empty array, and `rearange_string(S)` in task_39, which could"
+      },
+      "two_slots_switch_to_recommended": {
+        "prompt_read": 1,
+        "cached": 4672,
+        "prompt_ms": 26.3,
+        "wall_ms": 1437.1,
+        "text": "Functions that could raise an exception on empty input include `find_missing(ar, N)` in task_34, which might return -1 for an empty array, and `rearange_string(S)` in task_39, which could"
+      },
+      "two_slots_switch_back": {
+        "prompt_read": 1,
+        "cached": 4672,
+        "prompt_ms": 35.7,
+        "wall_ms": 1294.4,
+        "text": "Functions that could raise an exception on empty input include `find_missing(ar, N)` in task_34, which might return -1 for an empty array, and `rearange_string(S)` in task_39, which could"
+      },
+      "G5_reply_after_switch_equals_fresh": true
+    }
+  }
+}

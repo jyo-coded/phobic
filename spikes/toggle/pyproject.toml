@@ -1,0 +1,8 @@
+[project]
+name = "toggle-spike"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "gguf>=0.19.0",
+    "numpy>=2.5.5",
+]

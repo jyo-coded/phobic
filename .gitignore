@@ -1,0 +1,11 @@
+# Large local artifacts: engines, models, datasets and run outputs
+.dev/
+*.gguf
+*.safetensors
+
+# Build outputs and environments
+target/
+.venv/
+__pycache__/
+node_modules/
+dist/

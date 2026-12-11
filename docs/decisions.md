@@ -1,0 +1,204 @@
+# Decision log
+
+Each entry gives the decision, why we made it, the alternatives we rejected, and when to revisit it. Sources for the research facts are in [`reports/Local coding agent stack.md`](../reports/Local%20coding%20agent%20stack.md) and `research_notes/`.
+
+Status values: **Accepted** (we build on it), **Provisional** (we build on it, but a spike decides), **Open**.
+
+---
+
+## D-001 · Start clean; the old attempt is evidence only
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:**
+  - No code is copied from `C:\JyoBuilds\Coding Agent`.
+  - Its measurements are hypotheses to re-test.
+  - Its one reusable asset is the Qwen3-4B GGUF file. Its SHA-256 matches the official Hugging Face file, so reusing it is equivalent to downloading it.
+- **Why:** The owner does not trust that attempt. It also cut scope the brief requires. See [old-attempt-review.md](old-attempt-review.md).
+
+## D-002 · Own lean core in Rust; do not fork OpenCode or Codex
+
+- **Date:** 2026-12-11
+- **Status:** Provisional (spike 1d decides)
+- **Decision:**
+  - The agent harness, tool executor, policy engine, model gateway and engine supervisor are our own code, in a Rust workspace.
+  - We reuse components (llama.cpp, colibri, sandbox and patch code from Codex, a Rust proxy library) rather than whole applications.
+- **Why:**
+  - **OpenCode:** MIT and excellent, but:
+    - Ollama's docs say it needs at least 64k context, while our hardware sweet spot is 8k–32k.
+    - It ships about 9 releases a week, so a fork is a permanent merge burden.
+    - Its desktop moved to Electron.
+    - Its plugin hooks are not documented as an enforcement boundary.
+  - **Codex:** Apache-2.0, but it dropped the Chat Completions API (Responses only), and pairing it with llama.cpp is reported as fragile.
+  - **Small harnesses work:** pi uses under 1k tokens of prompt and tools, and mini-swe-agent uses bash only. A lean harness is viable for local models.
+  - **Our three key features cut across the core:**
+    - The toggle touches every request body.
+    - The guard touches every tool call and process spawn.
+    - Context budgets touch the prompt.
+    - Owning the core avoids fighting upstream.
+- **Rejected:**
+  - A soft fork of OpenCode (the old attempt's path).
+  - A fork of Codex.
+  - OpenCode plugins only, which leave our UX, prompts and enforcement inside someone else's product.
+- **Revisit if:** spike 1d shows our loop clearly underperforms OpenCode on the same local model and tasks, and the gap can't be closed cheaply.
+
+## D-003 · Primary engine: stock llama.cpp `llama-server`, pinned, as a separate process
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:**
+  - Download official release binaries per backend (CUDA, Vulkan, CPU; ROCm later) and verify each against GitHub's published SHA-256.
+  - Pin a build. Phase 1 uses `v1.1.1`, which is build `b12977`.
+  - Upgrade only when our gate suite passes on the new build.
+- **Why:**
+  - It runs almost any GGUF model and supports a per-request LoRA scale.
+  - Its `--fit` option auto-places layers, and it supports MoE expert offload.
+  - A separate process isolates crashes and keeps upgrades easy.
+  - It binds to `127.0.0.1` with a random API key.
+- **Rejected:**
+  - In-process bindings: a crash takes down the core, and they couple us to the C API.
+  - Ollama: no per-request LoRA.
+  - vLLM and SGLang: no per-request scale, and Linux only.
+  - mistral.rs: no per-request scale. It remains the best fallback engine.
+
+## D-004 · The toggle is a per-request LoRA scale, per task by default
+
+- **Date:** 2026-12-11
+- **Status:** Provisional (spike 1a decides the cache strategy)
+- **Decision:** Abliteration `W' = (I - r rᵀ)W` is stored as a rank-1 LoRA (`B = -r`, `A = rᵀW`). Low-rank variants such as Heretic's rank-3 norm-preserving form also fit. The protocol:
+  - **Launch:** with `--lora-scaled <adapter>:0.0`, never `--lora-init-without-apply`. Issue #28674 (unfixed) leaves that flag at scale 1.0.
+  - **Every request:** the gateway always sends an explicit `"lora":[{"id":0,"scale":s}]`. It never sends an empty list (treated as "use the global setting") and never omits the field.
+  - **Strength:** offered as a few discrete steps (Original, Recommended, Strong, then Custom in 0.25 steps). Each distinct scale is a separate cache key in llama.cpp.
+  - **Default granularity:** per task (session). A mid-conversation switch is allowed, and the UI says it will re-read the conversation.
+  - **Under evaluation:** one cache slot per mode (`-np 2` plus slot pinning), and `--cache-ram`.
+- **Why:**
+  - Scale 0 removes the adapter from the compute graph, so "Original" costs nothing.
+  - No reload is needed, and the original model is never modified.
+  - The adapter is a few MB, instead of a second copy of the model.
+  - There is public precedent: a rank-1 "uncensored" LoRA GGUF shipped beside an unmodified base model.
+- **Known conflict to resolve in spike 1a:**
+  - The research says builds after the 2026-11-15/17 fixes clear the slot cache on any LoRA change.
+  - The old attempt observed the cache being kept on the same build.
+  - We measure which is true, and that outputs after a switch equal a fresh run.
+
+## D-005 · A portable "behavior profile"; engine-specific artifacts are derived from it
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:** A profile contains:
+  - The model's fingerprint: file SHA-256, architecture and dimensions.
+  - The refusal direction(s) and layer weights.
+  - The target matrices.
+  - The recommended and strong strengths.
+  - The evaluation report.
+
+  From a profile we derive:
+  - A GGUF LoRA for llama.cpp, computed from the dequantized weights of that exact GGUF file.
+  - Later, a runtime projection hook for colibri: `out ← out − s·r(rᵀout)` after each attention and FFN/MoE output. That equals orthogonalizing every expert's weights, and it also covers biases.
+- **Why:**
+  - One format works across engines and quantizations.
+  - Directions are tiny and shareable.
+  - Adapters must match the exact weights they modify.
+
+## D-006 · Profile builder: our own GGUF-native implementation; Heretic-family tools as an optional external backend
+
+- **Date:** 2026-12-11
+- **Status:** Provisional (spikes 1a and 1b decide)
+- **Decision:**
+  - **Quick (default), on the user's computer:**
+    - Capture activations with llama.cpp on the quantized model the user runs, through `llama_get_embeddings_layer_inp`.
+    - Compute the difference-of-means direction (Arditi et al., 2024), excluding massive-activation dimensions.
+    - Search layers and positions, and later run an optimizer in the style of Heretic, implemented from the published method.
+    - Build the adapter, then run the evaluation sweep.
+    - All of this is our own permissively licensed code, with no PyTorch and no full-precision download.
+  - **Optimized (optional):** Oathburn (the maintained Heretic fork) or Heretic v2.1.0.
+    - Runs in an isolated, uv-managed Python environment, installed only when chosen, as a separate process with unmodified code.
+    - Uses the Abliteration modifier with `row_normalization` set to `none`/`pre` for an exact rank-1 result, then "Export the LoRA only", then convert to a GGUF LoRA, then check equivalence.
+  - **Import:**
+    - Published adapters or profiles.
+    - A base plus abliterated model pair, by low-rank extraction of the weight difference, with fidelity measured.
+- **Why:**
+  - Heretic needs full-precision Hugging Face weights and a large GPU: Qwen3-4B takes about 30–40 minutes on an RTX 3090.
+  - Heretic was archived on 2026-11-28.
+  - Oathburn and heretic-gguf are AGPL; Oathburn is a release candidate from a commercial vendor, and heretic-gguf runs on Linux only.
+  - A GGUF-native builder runs on the modest hardware our users actually have.
+
+## D-007 · Enforcement lives in the core tool executor, the OS sandbox and the egress proxy, never in hooks or environment variables
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:** Every tool call is checked by the policy engine before it executes, and shell commands run inside an OS sandbox. Network traffic from sandboxed processes can only leave through our proxy, at the levels where the OS can enforce that. Coverage is shown honestly as levels:
+  - **Level 1, no admin:**
+    - Tool gating.
+    - Write restriction to the workspace.
+    - A Job Object for the process tree.
+    - Proxy variables (cooperative only).
+  - **Level 2, one-time admin setup:**
+    - A dedicated sandbox account, with firewall/WFP rules blocking all outbound traffic except our proxy. This is the approach used by Codex's elevated mode and srt on Windows.
+    - Microsoft Execution Containers (GA 2026-10) is evaluated as a backend.
+  - The model's refusal mode never loosens the guard. While an ablation is active, the policy **tightens** by default: more actions ask instead of auto-allowing. No one has measured prompt-injection resistance for abliterated models, so we assume it is worse.
+  - The human is asked at connection granularity: first contact with a host, or a new method or path class on a sensitive host such as `git push`. Everything else is decided by policy and logged.
+  - Classifiers such as prompt-injection detectors only raise an "ask". They are never the gate.
+- **Why:**
+  - Codex documents its own hooks as "a guardrail, not a complete enforcement boundary".
+  - Proxy variables are cooperative: raw sockets, and Go programs talking to localhost, ignore them.
+  - Users approve about 93% of permission prompts, so prompts must be few and meaningful.
+
+## D-008 · Desktop in Tauri 2; CLI with ratatui
+
+- **Date:** 2026-12-11
+- **Status:** Provisional (UI framework chosen in Phase 5)
+- **Why:**
+  - Tauri installers are much smaller than Electron's (about 2.5 MB vs 85 MB in one test).
+  - Idle RAM on Windows is similar to Electron, and Electron grows faster with more windows.
+  - The Rust backend shares code with the core.
+  - ratatui is mature, and Codex uses it.
+
+## D-009 · Hardware discovery
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:**
+  - **Sources:**
+    - DXGI for every GPU and its dedicated memory.
+    - NVML for NVIDIA free memory and compute capability.
+    - sysinfo for CPU, RAM and CPU features.
+    - Free disk space on the models drive.
+    - `llama-server --list-devices` as the final check.
+  - **Never** use WMI's `AdapterRAM`: it is 32-bit and caps just under 4 GB.
+  - Scanning starts only after the user consents, and nothing leaves the machine.
+
+## D-010 · Models larger than VRAM: llama.cpp offload first, colibri after a spike
+
+- **Date:** 2026-12-11
+- **Status:** Provisional (spike 1e decides)
+- **Decision:**
+  - The default is llama.cpp `--fit` plus MoE expert offload (`--n-cpu-moe`), because the toggle works there.
+  - colibri (Apache-2.0, native Windows, OpenAI-compatible, tiers MoE experts across VRAM, RAM and SSD) becomes an optional "large model" engine once measured here.
+  - The toggle on colibri needs the projection hook from D-005: a patch we would send upstream or keep in a small fork.
+
+## D-011 · Licensing policy
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:**
+  - No AGPL or FSL code is linked or vendored into our programs.
+  - AGPL tools (Heretic, Oathburn, heretic-gguf) are used only as optional, separately installed, unmodified programs.
+  - Apache-2.0 and MIT code we vendor keeps its notices, and changed files are marked.
+  - The register is in [licensing.md](licensing.md).
+
+## D-012 · No name, no publishing
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:**
+  - We use a local git repository only, with no remote.
+  - Code uses neutral placeholder names until the owner chooses one.
+
+## D-013 · Honest performance claims
+
+- **Date:** 2026-12-11
+- **Status:** Accepted
+- **Decision:**
+  - "60× faster" is an aspiration.
+  - Every speed claim needs a recorded benchmark in [benchmarks.md](benchmarks.md) against a named baseline, with the same model, same hardware and same tasks.
