@@ -113,8 +113,14 @@ impl Agent {
     }
 
     /// Keeps the conversation inside the context: replaces the oldest tool outputs first, then old turns.
+    /// Trimming changes the prompt prefix and so costs the engine's cache, so when it must trim it goes well below
+    /// the limit (to 55%) in one step instead of trimming a little on every turn.
     fn fit_context(&mut self) {
-        let budget = (self.engine.context as usize) * 3 / 4;
+        let limit = (self.engine.context as usize) * 3 / 4;
+        if self.estimate_tokens() <= limit {
+            return;
+        }
+        let budget = (self.engine.context as usize) * 55 / 100;
         let mut i = 1;
         while self.estimate_tokens() > budget && i < self.messages.len().saturating_sub(3) {
             if self.messages[i]["role"] == "tool" && self.messages[i]["content"].as_str().map(|c| c.len() > 200).unwrap_or(false) {
@@ -133,12 +139,27 @@ impl Agent {
         self.messages.push(json!({"role": "user", "content": user_text}));
         let defs = tools::definitions();
         let mut nudged = false;
+        let mut verify_nudged = false;
+        let mut cut_off_recovered = false;
+        // whether files changed since the last command ran, and whether any command ran in this turn
+        let (mut changed_since_run, mut ran_any) = (false, false);
+        // loop breaking: small models repeat a failing call over and over
+        let mut failed_calls: Vec<String> = Vec::new();
+        let mut failed_edits: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+        let mut failures_in_a_row = 0u32;
         for step in 0..self.max_steps {
             self.fit_context();
             let out = sink.clone();
             let mut on_text = move |t: &str| out(AgentEvent::Text { text: t.to_string() });
             let result = match self.engine.chat(&self.messages, &defs, self.mode, 2048, &mut on_text).await {
                 Ok(r) => r,
+                // A reply cut off mid tool call (too long, or a repetition loop) arrives as an unparseable call:
+                // recover once by asking for smaller steps instead of ending the task.
+                Err(e) if e.to_string().contains("Failed to parse tool call") && !cut_off_recovered => {
+                    cut_off_recovered = true;
+                    self.messages.push(json!({"role": "user", "content": "Your last reply was cut off before the tool call was complete. Keep each tool call short: write a large file in parts (a first version with write_file, then additions with edit_file)."}));
+                    continue;
+                }
                 Err(e) => {
                     sink(AgentEvent::Error { message: e.to_string() });
                     return Err(e);
@@ -177,6 +198,12 @@ impl Agent {
                     self.messages.push(json!({"role": "user", "content": "You showed code but did not change any file. Apply it with write_file or edit_file, then check it (for example by running the tests)."}));
                     continue;
                 }
+                // Small models often declare success without checking their last change: send them back once.
+                if !verify_nudged && changed_since_run && ran_any {
+                    verify_nudged = true;
+                    self.messages.push(json!({"role": "user", "content": "You changed files after the last time you ran the tests or the program. Run them again now, fix anything that fails, and only then finish."}));
+                    continue;
+                }
                 sink(AgentEvent::Done { steps: step + 1 });
                 return Ok(());
             }
@@ -184,16 +211,51 @@ impl Agent {
                 let args: Value = serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
                 let target = tools::target_of(&call.name, &args);
                 sink(AgentEvent::ToolStart { name: call.name.clone(), target: target.clone() });
-                let out = if args.as_object().map(|o| o.is_empty()).unwrap_or(true) && call.name != "list_dir" {
+                match call.name.as_str() {
+                    "write_file" | "edit_file" => changed_since_run = true,
+                    "run_command" => {
+                        changed_since_run = false;
+                        ran_any = true;
+                    }
+                    _ => {}
+                }
+                let signature = format!("{}:{}", call.name, args);
+                let mut out = if args.as_object().map(|o| o.is_empty()).unwrap_or(true) && call.name != "list_dir" {
                     tools::ToolOutput { ok: false, blocked: false, content: format!("The arguments for {} were not valid JSON: {}", call.name, truncate(&call.arguments, 200)) }
+                } else if failed_calls.contains(&signature) {
+                    tools::ToolOutput { ok: false, blocked: false, content: "You already made exactly this call and it failed. Do something different.".into() }
                 } else {
                     self.tools.run(&call.name, &args).await
                 };
+                if out.ok || out.blocked {
+                    failures_in_a_row = 0;
+                } else {
+                    failures_in_a_row += 1;
+                    failed_calls.push(signature);
+                    if call.name == "edit_file" {
+                        let path = args["path"].as_str().unwrap_or_default().to_string();
+                        let n = failed_edits.entry(path.clone()).or_insert(0);
+                        *n += 1;
+                        if *n >= 2 {
+                            out.content = format!("Editing {path} keeps failing. Read it, then rewrite the whole file with write_file instead.\n{}", out.content);
+                        }
+                    }
+                }
                 sink(AgentEvent::ToolEnd { name: call.name.clone(), ok: out.ok, blocked: out.blocked, preview: truncate(&out.content, 300) });
-                self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": truncate(&out.content, 9000)}));
+                // a single tool result may use about a quarter of the context (≈3.3 characters per token)
+                let cap = ((self.engine.context as usize) * 33 / 40).clamp(2000, 9000);
+                self.messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": tools::head_tail(&out.content, cap)}));
+            }
+            if failures_in_a_row >= 7 {
+                sink(AgentEvent::Error { message: "Stopped: the model kept failing the same way. Try rephrasing the task or splitting it into smaller steps.".into() });
+                return Ok(());
+            }
+            if failures_in_a_row == 4 {
+                self.messages.push(json!({"role": "user", "content": "Several attempts in a row have failed. Stop retrying. Explain to the user what went wrong and what they could do next."}));
             }
         }
         sink(AgentEvent::Error { message: format!("Stopped after {} steps; say \"continue\" to keep going.", self.max_steps) });
+
         Ok(())
     }
 }

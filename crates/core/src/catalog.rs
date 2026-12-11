@@ -173,9 +173,10 @@ pub struct Fit {
     pub why: String,
 }
 
-/// Compute buffers and runtime beside the weights (MB). Measured on reference machine A: 4B Q4_K_M with a 4k f16
-/// cache used 3,288 MiB, of which 2,382 weights and 576 cache, leaving ~330.
-pub const COMPUTE_MB: u64 = 350;
+/// Compute buffers and runtime beside the weights and KV cache (MB). Measured on reference machine A with
+/// llama.cpp b12977 Vulkan, 4B Q4_K_M, one slot, 8k q8_0 cache: 3,094 MiB in total = 2,382 weights + 624 cache
+/// + ~90 compute. 150 keeps headroom for larger batches and other models.
+pub const COMPUTE_MB: u64 = 150;
 /// The smallest context an agent session is planned with (tokens, one slot).
 pub const MIN_AGENT_CONTEXT: u64 = 8192;
 

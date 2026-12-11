@@ -348,6 +348,11 @@ impl Engine {
             "max_tokens": max_tokens,
             "temperature": 0.3,
             "top_p": 0.9,
+            // DRY penalizes extending a sequence that already appeared, which stops degenerate loops (a small model
+            // rewriting the same block until it runs out of tokens). Repeats up to 8 tokens are free, so normal code
+            // repetition is not penalized.
+            "dry_multiplier": 0.5,
+            "dry_allowed_length": 8,
             "cache_prompt": true,
         });
         if !tools.is_empty() {

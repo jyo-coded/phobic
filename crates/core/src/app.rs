@@ -208,7 +208,8 @@ mod tests {
             gpus: vec![Gpu { device: "Vulkan1".into(), name: "RTX 3050".into(), vram_mb: 3962, free_mb: 3359, integrated: false }] };
         let p = plan(m, &hw, 0);
         assert_eq!(p.device.as_deref(), Some("Vulkan1"));
-        assert!(p.full_gpu && p.slots == 1 && p.context == 6144, "a 4 GB card holds the 4B model with one 6k cache: {p:?}");
+        // measured: 8k context, one slot, fully on an RTX 3050 4 GB (3,094 MiB used)
+        assert!(p.full_gpu && p.slots == 1 && p.context == 8192, "a 4 GB card holds the 4B model with one 8k cache: {p:?}");
         let big = Hardware { gpus: vec![Gpu { device: "CUDA0".into(), name: "RTX 4090".into(), vram_mb: 24000, free_mb: 23000, integrated: false }], ..hw };
         let p = plan(m, &big, 0);
         assert!(p.full_gpu && p.slots == 2 && p.context == 16384);
