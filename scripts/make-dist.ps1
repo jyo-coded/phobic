@@ -20,6 +20,11 @@ if (-not $NoBuild) {
 New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
 Copy-Item "$root\target\release\agent.exe", "$root\target\release\agent-desktop.exe" $dist -Force
 Copy-Item "$root\assets\profiles\*" "$dist\profiles\" -Force
+# The Studio's activation-capture tool (built by spikes\toggle\capture\build.py against the pinned engine's DLLs)
+if (Test-Path "$root\.dev\build\capture.exe") {
+    New-Item -ItemType Directory -Force "$dist\tools" | Out-Null
+    Copy-Item "$root\.dev\build\capture.exe" "$dist\tools\" -Force
+}
 Set-Content -Path "$dist\portable" -Value 'Keep all data in .\home next to the app.' -Encoding utf8
 
 if ($SeedDev) {

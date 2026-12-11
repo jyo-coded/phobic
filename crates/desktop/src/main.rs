@@ -54,6 +54,30 @@ fn status() -> app::Status {
     app::status()
 }
 
+#[derive(Serialize, Default)]
+struct LaunchArgs {
+    project: Option<String>,
+    task: Option<String>,
+}
+
+/// `agent-desktop.exe [--project <folder>] [--task "<text>"]` (or a bare folder path) opens straight into a project.
+#[tauri::command]
+fn launch_args() -> LaunchArgs {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut out = LaunchArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--project" => { out.project = args.get(i + 1).cloned(); i += 1; }
+            "--task" => { out.task = args.get(i + 1).cloned(); i += 1; }
+            a if !a.starts_with('-') && PathBuf::from(a).is_dir() => out.project = Some(a.to_string()),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
 #[tauri::command]
 fn purposes() -> Vec<(String, String)> {
     catalog::PURPOSES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
@@ -257,7 +281,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            status, purposes, save_answers, install_engine, scan_hardware, recommend, install_model, pick_folder,
+            status, launch_args, purposes, save_answers, install_engine, scan_hardware, recommend, install_model, pick_folder,
             start_session, set_mode, send, stop_turn, new_task, answer_approval, guard_history
         ])
         .on_window_event(|window, event| {

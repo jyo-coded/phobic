@@ -515,6 +515,13 @@ document.querySelectorAll(".tab").forEach((t) => {
     return;
   }
   refreshGuard();
-  const last = localStorage.getItem("lastProject");
-  if (last) openProject(last);
+  const launch = await invoke("launch_args");
+  const project = launch.project || localStorage.getItem("lastProject");
+  if (project) {
+    await openProject(project);
+    if (launch.task && state.session) {
+      $("input").value = launch.task;
+      send();
+    }
+  }
 })();

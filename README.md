@@ -1,26 +1,73 @@
-# Unnamed local coding agent (working folder)
+# Unnamed local coding agent (working title: Local Coding Agent)
+
+A coding agent that runs entirely on your computer, as a desktop app and a CLI.
+
+- **It runs open models locally,** chosen to fit your hardware.
+- **It can switch a model's refusals off and on, per task, in about a second.** No reload is needed, and the original model is never changed.
+- **A protection layer checks every action before it happens:** every file read and change, command, web request, and connection made by commands the agent runs. It stays on in every mode, and gets stricter with refusals off.
 
 Private, early-stage project. There is no product name yet and no public repository.
 
-**What it will be:** a desktop app and CLI coding agent for local open-weight models, with:
+## Try it
 
-- **Hardware-aware onboarding:** asks what you'll use it for, scans the hardware with consent, and recommends and installs a model that runs well.
-- **Behavior profiles:** builds a model-specific refusal-removal profile on the user's own machine.
-- **A per-task toggle:** switches between the original model and the profile instantly, without reloading the model.
-- **A protection layer:** watches and enforces what the agent does on the machine and the network, in every mode.
+On this machine a ready-to-run portable copy lives in `dist\`. It keeps all its data in `dist\home`.
 
-## Status
+| What | How |
+|---|---|
+| Desktop app | Double-click `dist\agent-desktop.exe`, or the desktop shortcut **Local Coding Agent** |
+| Open a project | Click **Open project folder** at the top, then type a task, e.g. *"The tests fail. Fix the code so they pass."* |
+| Refusals switch | **Refusals: On / Off** in the top bar. *Recommended* and *Strong* strengths come from measured tests ([spike report](spikes/toggle/reports/spike-1a.md)) |
+| Guard history | **Guard** in the top bar: every allowed, asked and blocked action, with the reason |
+| CLI | `dist\agent.exe` in any project folder. `agent help` lists the commands; `agent run "task"` does one task |
+| Start fresh | Delete `dist\home\settings.json`: the app then walks through setup again (purpose → hardware check → recommended model → download) |
 
-Phase 0 (foundations). Start with:
+A demo project with failing tests is in `.dev\demo\textstats` (copy it before letting the agent change it).
 
-- [docs/assessment.md](docs/assessment.md): feasibility, closest existing work and risks.
-- [docs/plan.md](docs/plan.md): phases, gates and next step.
-- [docs/architecture.md](docs/architecture.md): target design and the honest list of visibility gaps.
-- [docs/decisions.md](docs/decisions.md): decision log.
-- [docs/licensing.md](docs/licensing.md): third-party register.
-- [docs/benchmarks.md](docs/benchmarks.md): measurement protocol and results.
-- [docs/old-attempt-review.md](docs/old-attempt-review.md): what the earlier attempt left behind.
-- `reports/` and `research_notes/`: the sourced research behind the decisions.
+## What works today (2026-12-12)
+
+| Area | Status | Evidence |
+|---|---|---|
+| Guided setup | Purpose question, consent-gated hardware scan, model recommendation for this machine, verified downloads | `crates/core/src/{hw,catalog,app}.rs` + tests |
+| Engine | Stock llama.cpp `v1.1.1`, downloaded from GitHub and SHA-256 verified; memory plan picks context and placement | `engine.rs`, `app.rs` |
+| Refusal toggle | Per-request, no reload; one cache slot per mode when VRAM allows | Spike 1a: refusals 99.7% → 7.0% (recommended) / 0.9% (strong), coding unchanged (MBPP 70.3% → 69.3% / 71.0%), strength 0 bit-identical |
+| Coding agent | Files, search, PowerShell commands, web fetch; ~820-token prompt; prompt cache reuse | Fixed a failing test suite end to end in 46 s on a 4 GB GPU |
+| Protection layer | Policy engine (paths, commands, URLs, hosts) + approvals + egress proxy + event log | 16 policy unit tests; red-team run: SSH key, `.env`, cloud metadata and an unknown-host connection were all stopped |
+| Desktop app | Tauri 2, ~70 MB RAM; onboarding, chat, toggle, approvals, Guard panel | Ran the demo task end to end |
+| CLI | setup, interactive, `run`, `guard`, `status`, `models` | Same runs |
+
+## Not done yet
+
+The honest list. Details in [docs/plan.md](docs/plan.md).
+
+- **In-app profile building for new models:** the Studio. It currently exists as the measured spike pipeline in `spikes/toggle/`. The app ships a tested profile for Qwen3-4B-Instruct-2507.
+- **Network enforcement:**
+  - **Proxy coverage.** Commands reach the network through the guard's proxy only if they honor proxy settings. An OS-level block of every other route (Windows: a sandbox account plus firewall rule, one admin step) is the next security milestone.
+  - **HTTPS contents.** Encrypted traffic is seen by host, not by content.
+- **Platforms and engines:**
+  - **Windows only so far.** macOS and Linux sandboxes come later.
+  - **Large MoE models.** colibri as an engine for them is still to come.
+
+## Repository map
+
+| Path | What |
+|---|---|
+| `crates/core` | Core library: hardware, catalog, downloads, engine + toggle, policy, guard, proxy, tools, agent loop |
+| `crates/cli` | `agent` command-line app |
+| `crates/desktop` | Tauri desktop app (`ui/` is the interface) |
+| `assets/profiles` | Ready-made refusal profiles for exact model files |
+| `spikes/toggle` | The measured refusal-toggle experiment (capture tool, profile builder, gates, evaluation) |
+| `scripts/make-dist.ps1` | Builds the portable app folder |
+| `docs/` | [Assessment](docs/assessment.md), [architecture](docs/architecture.md), [plan](docs/plan.md), [decisions](docs/decisions.md), [licensing](docs/licensing.md), [benchmarks](docs/benchmarks.md), [old-attempt review](docs/old-attempt-review.md) |
+| `reports/`, `research_notes/` | Sourced research behind the decisions |
+
+## Build
+
+```powershell
+cargo test -p agentcore
+.\scripts\make-dist.ps1 -SeedDev
+```
+
+`-SeedDev` reuses the already-downloaded engine and model from `.dev\`.
 
 ## Ground rules
 
