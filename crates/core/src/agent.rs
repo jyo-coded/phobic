@@ -68,6 +68,23 @@ pub fn parse_text_tool_calls(text: &str) -> Vec<ToolCall> {
         .collect()
 }
 
+/// A turn stopped mid-way can leave tool calls without results, which chat templates reject. Answers them.
+pub fn repair_messages(messages: &mut Vec<Value>) {
+    let mut i = 0;
+    while i < messages.len() {
+        let ids: Vec<String> = messages[i]["tool_calls"].as_array().map(|calls| calls.iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let mut j = i + 1;
+        for id in ids {
+            let answered = messages[i + 1..].iter().take_while(|m| m["role"] == "tool").any(|m| m["tool_call_id"] == id.as_str());
+            if !answered {
+                messages.insert(j, json!({"role": "tool", "tool_call_id": id, "content": "[stopped by the user before this ran]"}));
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
 impl Agent {
     pub fn new(engine: Arc<Engine>, guard: Arc<Guard>, workspace: PathBuf, proxy_env: Vec<(String, String)>, mode: Mode) -> Agent {
         guard.set_workspace(workspace.clone());
@@ -107,6 +124,7 @@ impl Agent {
 
     /// Runs one user turn to completion.
     pub async fn run(&mut self, user_text: &str, sink: EventSink) -> Result<()> {
+        repair_messages(&mut self.messages);
         self.messages.push(json!({"role": "user", "content": user_text}));
         let defs = tools::definitions();
         for step in 0..self.max_steps {
@@ -171,6 +189,20 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repairs_unanswered_tool_calls() {
+        let mut msgs = vec![
+            json!({"role": "system", "content": "s"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "a"}, {"id": "b"}]}),
+            json!({"role": "tool", "tool_call_id": "a", "content": "ok"}),
+        ];
+        repair_messages(&mut msgs);
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[3]["tool_call_id"], "b");
+        repair_messages(&mut msgs); // already consistent: unchanged
+        assert_eq!(msgs.len(), 4);
+    }
 
     #[test]
     fn parses_text_tool_calls() {

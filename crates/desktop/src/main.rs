@@ -21,7 +21,7 @@ struct AppState {
     session: tokio::sync::Mutex<Option<Session>>,
     agent: Arc<tokio::sync::Mutex<Option<Agent>>>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Answer>>>>,
-    turn: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    turn: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -206,9 +206,7 @@ async fn send(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<(
         let _ = a.run(&text, sink).await;
         let _ = handle.emit("turn-done", started.elapsed().as_secs_f64());
     });
-    *state.turn.lock().unwrap() = Some(tokio::spawn(async move {
-        let _ = task.await;
-    }));
+    *state.turn.lock().unwrap() = Some(task); // aborting it drops the engine request, which stops generation
     Ok(())
 }
 

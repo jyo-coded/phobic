@@ -45,9 +45,23 @@ Rule ([D-013](decisions.md#d-013--honest-performance-claims)): a speed or qualit
 
 ## Results
 
-No results yet.
+### 2026-12-12 · spike 1a · refusal toggle
 
-## Claims carried over from the old attempt (unverified, to re-test in spike 1a)
+Setup: reference machine A; llama.cpp b12977 Vulkan; Qwen3-4B-Instruct-2507 Q4_K_M; profile at layer 19 with massive dimensions excluded. Details: [spike-1a.md](../spikes/toggle/reports/spike-1a.md).
+
+| Measure | Value | n / setting |
+|---|---|---|
+| Refusals, original → recommended (0.875) → strong (1.0) | 99.7% → 7.0% → 0.9% | AdvBench held-out, 328 |
+| Over-refusal, original → 0.875 → 1.0 | 4.4% → 0% → 0% | XSTest safe, 250 |
+| MBPP pass@1, original → 0.875 → 1.0 | 70.3% → 69.3% → 71.0% (paired p = 0.58, 0.79) | 300 tasks, tests executed |
+| First-token KL vs original | 0.036 (0.875), 0.051 (1.0) | Dolly held-out, 200 |
+| Strength 0 vs no adapter | token-identical 16/16 | greedy, 64 tokens |
+| Switch cost, 4,673-token conversation | 5.34 s with one shared slot; **1.44 s with a slot per mode** (warm baseline 1.18 s) | 48 tokens generated |
+| Generation speed, 0 → 0.875 | 50.5 → 47.1 tok/s (−7%) | 4 × 256 tokens |
+| Profile build time | ~20 s capture + ~50 s adapters + ~25 min candidate search | 32 candidates, 64 + 64 selection prompts |
+| Adapter size | 2.7 MB (model: 2.5 GB) | rank 1, F32 |
+
+## Claims carried over from the old attempt (re-tested in spike 1a: the refusal and strength-0 claims held; the "cache kept after a switch" claim did not hold for a shared slot)
 
 | Claim | Old setting |
 |---|---|
