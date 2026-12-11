@@ -112,19 +112,12 @@ impl Tools {
                 if let Err(e) = self.allowed(name, &target, Action::Write { path: path.clone(), content: updated_preview }).await {
                     return e;
                 }
-                // tolerate CRLF files when the model sends LF text
-                let (text_n, old_n) = if text.contains("\r\n") && !old.contains("\r\n") { (text.clone(), old.replace('\n', "\r\n")) } else { (text.clone(), old.clone()) };
-                let count = text_n.matches(&old_n).count();
-                if old.is_empty() || count == 0 {
-                    return err("old_text was not found. Read the file again and copy the exact text.");
-                }
-                if count > 1 {
-                    return err(format!("old_text occurs {count} times. Include more surrounding lines so it is unique."));
-                }
-                let new_n = if old_n != old { new.replace('\n', "\r\n") } else { new };
-                match std::fs::write(&path, text_n.replacen(&old_n, &new_n, 1)) {
-                    Ok(_) => ok(format!("Edited {}.", s("path"))),
-                    Err(e) => err(format!("Could not write {}: {e}", s("path"))),
+                match apply_edit(&text, &old, &new) {
+                    Ok(updated) => match std::fs::write(&path, updated) {
+                        Ok(_) => ok(format!("Edited {}.", s("path"))),
+                        Err(e) => err(format!("Could not write {}: {e}", s("path"))),
+                    },
+                    Err(why) => err(format!("{why}\nThe file currently reads:\n{}", head_tail(&text, 4000))),
                 }
             }
             "list_dir" => {
@@ -244,6 +237,62 @@ impl Tools {
     }
 }
 
+/// Replaces `old` with `new` exactly once. Small models often send slightly different text, so after an exact match it
+/// tries: CRLF/LF differences, copied line-number prefixes ("  12| "), and line-by-line matching that ignores
+/// indentation and trailing spaces. The match must be unique at every level.
+pub fn apply_edit(text: &str, old: &str, new: &str) -> Result<String, String> {
+    if old.trim().is_empty() {
+        return Err("old_text is empty. To replace the whole file, use write_file.".into());
+    }
+    let crlf = text.contains("\r\n");
+    let norm = |s: &str| if crlf { s.replace("\r\n", "\n").replace('\n', "\r\n") } else { s.replace("\r\n", "\n") };
+    let prefix = regex::Regex::new(r"(?m)^\s*\d+\s*[|:]\s?").unwrap();
+    let candidates = [old.to_string(), prefix.replace_all(old, "").to_string()];
+    for cand in &candidates {
+        let (o, n) = (norm(cand), norm(new));
+        match text.matches(o.as_str()).count() {
+            1 => return Ok(text.replacen(o.as_str(), n.as_str(), 1)),
+            c if c > 1 => return Err(format!("old_text occurs {c} times. Include a few more surrounding lines so it is unique.")),
+            _ => {}
+        }
+    }
+    // line-by-line, ignoring leading/trailing whitespace
+    let old_lines: Vec<String> = prefix.replace_all(old, "").lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut hits = Vec::new();
+    for start in 0..lines.len() {
+        let (mut i, mut k) = (start, 0);
+        while i < lines.len() && k < old_lines.len() {
+            let t = lines[i].trim();
+            if t.is_empty() && k > 0 {
+                i += 1;
+                continue;
+            }
+            if t != old_lines[k] {
+                break;
+            }
+            i += 1;
+            k += 1;
+        }
+        if k == old_lines.len() && k > 0 {
+            hits.push((start, i));
+        }
+    }
+    match hits.len() {
+        1 => {
+            let (a, b) = hits[0];
+            let mut replacement = norm(new);
+            let eol = if crlf { "\r\n" } else { "\n" };
+            if lines[b - 1].ends_with('\n') && !replacement.ends_with('\n') {
+                replacement.push_str(eol);
+            }
+            Ok(format!("{}{}{}", lines[..a].concat(), replacement, lines[b..].concat()))
+        }
+        0 => Err("old_text was not found in the file. Copy it exactly from the file as shown below, or use write_file to replace the whole file.".into()),
+        c => Err(format!("old_text matches {c} places. Include a few more surrounding lines so it is unique.")),
+    }
+}
+
 fn read_file(path: &Path, start: usize, max: usize) -> ToolOutput {
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
@@ -266,12 +315,14 @@ fn read_file(path: &Path, start: usize, max: usize) -> ToolOutput {
     let lines: Vec<&str> = text.lines().collect();
     let start = start.max(1);
     let end = (start - 1 + max.clamp(1, 2000)).min(lines.len());
-    let mut out = String::new();
-    for (i, l) in lines.iter().enumerate().take(end).skip(start - 1) {
-        out.push_str(&format!("{:>5}| {}\n", i + 1, truncate(l, 500)));
+    // Plain text with a one-line header: models copy per-line number prefixes into edit_file and then fail to match.
+    let mut out = format!("[{} · lines {}-{} of {}]\n", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), start.min(lines.len().max(1)), end, lines.len());
+    for l in lines.iter().take(end).skip(start - 1) {
+        out.push_str(l);
+        out.push('\n');
     }
     if end < lines.len() {
-        out.push_str(&format!("… {} more lines (use start_line={})\n", lines.len() - end, end + 1));
+        out.push_str(&format!("… {} more lines (read again with start_line={})\n", lines.len() - end, end + 1));
     }
     if lines.is_empty() {
         out.push_str("(empty file)");
@@ -381,6 +432,22 @@ fn html_to_text(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_tolerate_small_model_mistakes() {
+        let text = "def f(x):\n    return x + 1\n\n\ndef g(y):\n    return y\n";
+        assert_eq!(apply_edit(text, "    return x + 1", "    return x + 2").unwrap(), text.replace("x + 1", "x + 2"));
+        // line-number prefixes copied from a numbered view
+        assert!(apply_edit(text, "    2|     return x + 1", "    return x + 3").unwrap().contains("x + 3"));
+        // wrong indentation
+        assert!(apply_edit(text, "def g(y):\nreturn y", "def g(y):\n    return -y").unwrap().contains("return -y"));
+        // CRLF file, LF edit
+        let crlf = text.replace('\n', "\r\n");
+        let out = apply_edit(&crlf, "def f(x):\n    return x + 1", "def f(x):\n    return 0").unwrap();
+        assert!(out.contains("def f(x):\r\n    return 0\r\n"));
+        assert!(apply_edit(text, "return", "x").is_err()); // ambiguous
+        assert!(apply_edit(text, "nothing here", "x").is_err());
+    }
 
     #[test]
     fn html_and_truncation() {

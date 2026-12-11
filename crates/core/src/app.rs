@@ -34,7 +34,7 @@ pub fn status() -> Status {
     let s = Settings::load();
     let model = s.model.as_deref().and_then(catalog::find);
     let model_installed = model.map(model_ready).unwrap_or(false);
-    let prof = model.and_then(|m| profile::for_model(m.sha256));
+    let prof = model.filter(|m| model_ready(m)).and_then(|m| profile::for_model(m.sha256).or_else(|| install_bundled_profile(m).ok().flatten()));
     Status {
         home: paths::home().display().to_string(),
         engine_installed: engine::installed(),
@@ -128,10 +128,11 @@ pub fn plan(m: &Model, hw: &Hardware, context_override: u32) -> Plan {
     let free = gpu.map(|g| g.free_mb).unwrap_or(0);
     let device = gpu.map(|g| g.device.clone()).filter(|d| !d.is_empty());
     let kv_mb = |tokens: u32| (tokens as u64 * m.kv_kb as u64) / 1024;
-    let base = m.size_mb + 450; // weights + compute buffers
-    let options: &[(u32, u32)] = if context_override > 0 { &[] } else { &[(2, 16384), (2, 12288), (2, 8192), (1, 16384), (1, 12288), (1, 8192)] };
+    let base = m.size_mb + catalog::COMPUTE_MB; // weights + compute buffers
+    let options: &[(u32, u32)] = if context_override > 0 { &[] } else { &[(2, 16384), (2, 12288), (2, 8192), (1, 16384), (1, 12288), (1, 8192), (1, 6144)] };
+    const MARGIN_MB: u64 = 150; // headroom so a small allocation elsewhere can't make the load fail
     for &(slots, ctx) in options {
-        if free > 0 && base + kv_mb(ctx * slots) <= free {
+        if free > 0 && base + kv_mb(ctx * slots) + MARGIN_MB <= free {
             let note = if slots == 2 {
                 "Everything on the GPU, with a separate cache per mode: switching modes keeps both warm.".to_string()
             } else {
@@ -207,7 +208,7 @@ mod tests {
             gpus: vec![Gpu { device: "Vulkan1".into(), name: "RTX 3050".into(), vram_mb: 3962, free_mb: 3359, integrated: false }] };
         let p = plan(m, &hw, 0);
         assert_eq!(p.device.as_deref(), Some("Vulkan1"));
-        assert!(!p.full_gpu, "a 4 GB card can't hold the 4B model plus an 8k cache: {p:?}");
+        assert!(p.full_gpu && p.slots == 1 && p.context == 6144, "a 4 GB card holds the 4B model with one 6k cache: {p:?}");
         let big = Hardware { gpus: vec![Gpu { device: "CUDA0".into(), name: "RTX 4090".into(), vram_mb: 24000, free_mb: 23000, integrated: false }], ..hw };
         let p = plan(m, &big, 0);
         assert!(p.full_gpu && p.slots == 2 && p.context == 16384);

@@ -173,17 +173,20 @@ pub struct Fit {
     pub why: String,
 }
 
-/// Memory the model needs besides its weights: KV cache for two 6k slots, compute buffers, runtime (MB).
-const OVERHEAD_MB: u64 = 1100;
+/// Compute buffers and runtime beside the weights (MB). Measured on reference machine A: 4B Q4_K_M with a 4k f16
+/// cache used 3,288 MiB, of which 2,382 weights and 576 cache, leaving ~330.
+pub const COMPUTE_MB: u64 = 350;
+/// The smallest context an agent session is planned with (tokens, one slot).
+pub const MIN_AGENT_CONTEXT: u64 = 8192;
 
 /// Scores every catalog model on this hardware for this purpose; best first. Models that can't run are left out.
 pub fn recommend(hw: &Hardware, purpose: &str) -> Vec<Fit> {
     let gpu_free = hw.best_gpu().map(|g| g.free_mb).unwrap_or(0);
-    let ram_budget = hw.ram_mb.saturating_sub(4096); // leave the OS and other apps 4 GB
+    let ram_budget = hw.ram_mb.saturating_sub(6144); // leave Windows, the browser and other apps 6 GB
     let mut fits: Vec<Fit> = MODELS
         .iter()
         .filter_map(|m| {
-            let need = m.size_mb + OVERHEAD_MB;
+            let need = m.size_mb + COMPUTE_MB + MIN_AGENT_CONTEXT * m.kv_kb as u64 / 1024;
             let (placement, gpu_share) = if gpu_free >= need {
                 ("gpu", 1.0)
             } else if gpu_free > 1500 && need <= gpu_free + ram_budget {
