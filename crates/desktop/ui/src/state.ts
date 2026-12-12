@@ -1,0 +1,252 @@
+// What the interface knows, and everything that changes it. The Rust core is the source of truth; this mirrors it from
+// events and never guesses.
+import type * as C from "@core";
+import { batch, createSignal } from "solid-js";
+import { createStore, produce, reconcile } from "solid-js/store";
+import { call, on, type CallArgs, type CallName, type CallResult, type Progress } from "./api";
+
+export type Page = "session" | "protection" | "studio" | "models" | "settings" | "setup";
+export type PanelTab = "changes" | "activity" | "details";
+export type Toast = { id: number; text: string; bad?: boolean; action?: { label: string; run: () => void } };
+
+type State = {
+  loaded: boolean;
+  page: Page;
+  status: C.Status | null;
+  settings: C.Settings;
+  sandbox: C.SandboxStatus | null;
+  engine: C.EngineState;
+  projects: C.Project[];
+  sessions: C.SessionMeta[];
+  states: Record<string, C.RunState>;
+  unread: Record<string, boolean>;
+  approvals: C.ApprovalRequest[];
+  /** The session on screen */
+  open: C.SessionView | null;
+  opening: string | null;
+  /** The tool call being written in the session on screen */
+  draft: { name: string; target: string; lines: number } | null;
+  panel: PanelTab | null;
+  /** Newest guard decisions of the session on screen */
+  events: C.GuardEvent[];
+  downloads: Record<string, Progress>;
+  toasts: Toast[];
+  side: boolean;
+  sideOver: boolean;
+};
+
+export const [app, set] = createStore<State>({
+  loaded: false,
+  page: "session",
+  status: null,
+  settings: {} as C.Settings,
+  sandbox: null,
+  engine: { state: "off" },
+  projects: [],
+  sessions: [],
+  states: {},
+  unread: {},
+  approvals: [],
+  open: null,
+  opening: null,
+  draft: null,
+  panel: null,
+  events: [],
+  downloads: {},
+  toasts: [],
+  side: localStorage.getItem("side") !== "no",
+  sideOver: false,
+});
+
+/** Bumped when something outside the box puts text into it (an idea, an edited message). */
+export const [insert, setInsert] = createSignal<{ text: string; n: number }>({ text: "", n: 0 });
+export const fill = (text: string) => setInsert((i) => ({ text, n: i.n + 1 }));
+export const [palette, setPalette] = createSignal(false);
+/** Transcript entry to scroll to after a session opened */
+export const [goto, setGoto] = createSignal<number | null>(null);
+
+// -------------------------------------------------------------------- messages
+
+let toastId = 0;
+export function toast(text: string, more: Partial<Toast> = {}) {
+  const id = ++toastId;
+  set("toasts", (t) => [...t.slice(-3), { id, text, ...more }]);
+  setTimeout(() => dismiss(id), more.bad || more.action ? 9000 : 4000);
+}
+export const dismiss = (id: number) => set("toasts", (t) => t.filter((x) => x.id !== id));
+
+/** Calls the core and shows a failure as a message. Resolves to undefined then. */
+export async function act<K extends CallName>(name: K, args?: CallArgs<K>): Promise<CallResult<K> | undefined> {
+  try {
+    return await call(name, args);
+  } catch (e) {
+    toast(String(e), { bad: true });
+    return undefined;
+  }
+}
+
+// -------------------------------------------------------------------- loading
+
+export async function refresh() {
+  const o = await act("overview");
+  if (!o) return;
+  batch(() => {
+    set({ status: o.status, settings: o.settings, sandbox: o.sandbox, engine: o.engine, approvals: o.approvals, loaded: true });
+    set("projects", reconcile(o.projects, { key: "id" }));
+    set("sessions", reconcile(o.sessions, { key: "id" }));
+    set("states", reconcile(Object.fromEntries(o.states)));
+  });
+}
+
+export async function openSession(id: string, item?: number) {
+  set({ page: "session", opening: id, sideOver: false });
+  const v = await act("view", { id });
+  if (app.opening !== id) return; // another one was chosen meanwhile
+  if (!v) return set("opening", null);
+  show(v);
+  setGoto(item ?? null);
+  set("events", (await act("events", { id, before: null })) ?? []);
+}
+
+function show(v: C.SessionView) {
+  batch(() => {
+    set({ open: v, opening: null, draft: null, events: [], page: "session" });
+    set("unread", v.meta.id, false);
+  });
+  localStorage.setItem("last", v.meta.id);
+}
+
+/** A new session in this project; an untouched one is reused, so empty sessions don't pile up. */
+export async function newSession(project?: number) {
+  const p = project ?? app.open?.project.id ?? app.projects.find((p) => p.exists)?.id;
+  if (p === undefined) return pickProject();
+  const blank = app.sessions.find((s) => s.project === p && s.turns === 0 && !s.archived);
+  if (blank) return openSession(blank.id);
+  set({ sideOver: false });
+  const v = await act("create_session", { project: p });
+  if (v) show(v);
+}
+
+export async function pickProject(path: string | null = null) {
+  const p = await act("open_project", { path });
+  if (p) await newSession(p.id);
+}
+
+export async function saveSettings(change: Partial<C.Settings>) {
+  const before = { ...app.settings };
+  set("settings", change);
+  if ((await act("save_settings", { settings: { ...app.settings } })) === undefined && change !== before) {
+    // the status depends on some settings (model, engine address)
+    const o = await act("overview");
+    if (o) set({ status: o.status, settings: o.settings, sandbox: o.sandbox });
+  }
+}
+
+// -------------------------------------------------------------------- events from the core
+
+on("progress", (p) => set("downloads", p.what, p));
+
+on("core", (e) => {
+  const open = app.open;
+  switch (e.type) {
+    case "session": {
+      batch(() => {
+        const i = app.sessions.findIndex((s) => s.id === e.meta.id);
+        if (i < 0) set("sessions", (s) => [e.meta, ...s]);
+        else set("sessions", i, reconcile(e.meta));
+        set("states", e.meta.id, e.state);
+        if (open?.meta.id === e.meta.id) {
+          set("open", "meta", reconcile(e.meta));
+          set("open", { state: e.state, queued: e.queued });
+          if (e.state !== "working") set("draft", null);
+        }
+      });
+      break;
+    }
+    case "session_gone":
+      batch(() => {
+        set("sessions", (s) => s.filter((x) => x.id !== e.id));
+        if (open?.meta.id === e.id) set({ open: null, draft: null });
+      });
+      break;
+    case "session_reset":
+      if (open?.meta.id === e.id) void openSession(e.id);
+      break;
+    case "project":
+      set(
+        "projects",
+        produce((all) => {
+          const i = all.findIndex((p) => p.id === e.project.id);
+          if (i < 0) all.unshift(e.project);
+          else all[i] = e.project;
+        }),
+      );
+      if (open?.project.id === e.project.id) set("open", "project", e.project);
+      break;
+    case "item": {
+      if (open?.meta.id !== e.item.session) break;
+      const i = lastIndex(open.items, e.item.id);
+      batch(() => {
+        if (i < 0) set("open", "items", open.items.length, e.item);
+        else set("open", "items", i, reconcile(e.item));
+        set("draft", null);
+      });
+      break;
+    }
+    case "delta":
+    case "output": {
+      if (open?.meta.id !== e.session) break;
+      const i = lastIndex(open.items, e.item);
+      if (i >= 0) set("open", "items", i, "body", e.type === "delta" ? ("text" as any) : ("output" as any), (t: string) => (t + e.text).slice(-400_000));
+      break;
+    }
+    case "draft":
+      if (open?.meta.id === e.session) set("draft", { name: e.name, target: e.target, lines: e.lines });
+      break;
+    case "approval":
+      set("approvals", (a) => [...a.filter((x) => x.id !== e.request.id), e.request]);
+      break;
+    case "approval_closed":
+      set("approvals", (a) => a.filter((x) => x.id !== e.id));
+      break;
+    case "guard":
+      if (open && e.event.session === open.meta.id)
+        set("events", (l) => {
+          const i = l.findIndex((x) => x.id === e.event.id);
+          return i < 0 ? [e.event, ...l].slice(0, 400) : l.with(i, e.event);
+        });
+      break;
+    case "engine":
+      set("engine", reconcile(e.engine));
+      break;
+    case "changes":
+      if (open?.meta.id === e.session) void call("changes", { id: e.session }).then((c) => app.open?.meta.id === e.session && set("open", "changes", reconcile(c, { key: "path" })));
+      break;
+    case "finished":
+      if (open?.meta.id !== e.session || app.page !== "session" || !document.hasFocus()) set("unread", e.session, true);
+      break;
+  }
+});
+
+window.addEventListener("focus", () => app.open && app.page === "session" && set("unread", app.open.meta.id, false));
+
+/** New entries are at the end, so look there first. */
+function lastIndex(items: C.Item[], id: number): number {
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].id === id) return i;
+  return -1;
+}
+
+// -------------------------------------------------------------------- appearance
+
+const dark = matchMedia("(prefers-color-scheme: dark)");
+export function applyTheme() {
+  const t = app.settings.theme;
+  const now = t === "light" || t === "dark" ? t : dark.matches ? "dark" : "light";
+  document.documentElement.dataset.theme = now;
+  if ("__TAURI_INTERNALS__" in window)
+    void import("@tauri-apps/api/window").then((w) => w.getCurrentWindow().setTheme(t === "light" || t === "dark" ? t : null));
+}
+dark.addEventListener("change", applyTheme);
+
+export const isOff = (m?: C.SessionMeta | null) => m?.mode.kind === "unrestricted";
+export const busy = () => !!app.open && app.open.state !== "idle";

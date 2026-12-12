@@ -22,14 +22,18 @@ dependencies = [
 name = "agent-desktop"
 version = "0.1.0"
 dependencies = [
+ "agent-sandbox",
  "agentcore",
  "anyhow",
  "serde",
  "serde_json",
+ "sysinfo",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "url",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -1,0 +1,80 @@
+// The typed bridge to the Rust core. In a plain browser (development) it falls back to a small simulation.
+import type * as C from "@core";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export const inApp = "__TAURI_INTERNALS__" in window;
+
+export type Probe = { id: string; what: string; pass: boolean; known_limit: boolean; detail: string };
+export type Progress = { what: string; done: number; total: number | null };
+export type StudioProgress = { stage: string; done: number; total: number; note: string };
+export type StudioOutcome = { profile: C.Profile; base_refusal: number; sweep: [number, number, number][]; seconds: number };
+
+/** name → [arguments, result] */
+type Calls = {
+  overview: [{}, C.Overview];
+  launch_args: [{}, { project: string | null; task: string | null }];
+  ready: [{}, void];
+  purposes: [{}, [string, string][]];
+  save_settings: [{ settings: C.Settings }, void];
+  reveal: [{ project: number; path: string }, void];
+  open_link: [{ url: string }, void];
+  open_project: [{ path: string | null }, C.Project | null];
+  update_project: [{ project: C.Project }, void];
+  remove_project: [{ id: number }, void];
+  create_session: [{ project: number }, C.SessionView];
+  view: [{ id: string }, C.SessionView];
+  update_session: [{ id: string; title?: string; pinned?: boolean; archived?: boolean }, C.SessionMeta];
+  delete_session: [{ id: string }, void];
+  search: [{ words: string }, C.Hit[]];
+  find_files: [{ project: number; words: string }, string[]];
+  send: [{ id: string; text: string; files: string[] }, void];
+  stop: [{ id: string }, void];
+  answer: [{ id: number; answer: C.Answer }, void];
+  set_mode: [{ id: string; off: boolean; strength: number | null }, C.Mode];
+  set_permission: [{ id: string; permission: C.Permission }, void];
+  condense: [{ id: string }, void];
+  rewind: [{ id: string; turn: number; files: boolean; force: boolean }, [string, C.UndoResult]];
+  changes: [{ id: string }, C.FileChange[]];
+  diff: [{ id: string; ids: number[] }, C.Diff];
+  undo: [{ id: string; paths: string[] | null; undo: boolean; force: boolean }, C.UndoResult];
+  events: [{ id: string | null; before: number | null }, C.GuardEvent[]];
+  wake: [{}, void];
+  unload: [{}, void];
+  hardware: [{ fresh: boolean }, C.Hardware];
+  models: [{}, C.LibraryModel[]];
+  choose_model: [{ id: string }, void];
+  install_engine: [{}, void];
+  install_model: [{ id: string }, void];
+  remove_model: [{ id: string }, void];
+  add_model_file: [{}, string | null];
+  hub_search: [{ words: string }, C.HubRepo[]];
+  hub_files: [{ repo: string }, C.HubFile[]];
+  hub_install: [{ repo: string; file: C.HubFile; license: string }, string];
+  cancel: [{}, void];
+  build_profile: [{}, StudioOutcome];
+  compare: [{ question: string; strength: number | null }, [string, string]];
+  sandbox_setup: [{}, string[]];
+  sandbox_remove: [{}, string[]];
+  sandbox_status: [{}, C.SandboxStatus];
+  sandbox_test: [{}, Probe[]];
+  usage: [{}, { app_mb: number; engine_mb: number }];
+};
+
+type Events = { core: C.UiEvent; progress: Progress; studio: StudioProgress; "maximize-hover": boolean };
+
+export type CallName = keyof Calls;
+export type CallArgs<K extends CallName> = Calls[K][0];
+export type CallResult<K extends CallName> = Calls[K][1];
+
+const simulated = import.meta.env.DEV && !inApp ? import("./mock") : null;
+
+export async function call<K extends CallName>(name: K, args?: Calls[K][0]): Promise<Calls[K][1]> {
+  if (simulated) return (await simulated).call(name, (args ?? {}) as any) as any;
+  return invoke(name, args as any);
+}
+
+export function on<K extends keyof Events>(name: K, f: (e: Events[K]) => void): void {
+  if (simulated) simulated.then((m) => m.on(name, f as any));
+  else void listen<Events[K]>(name, (e) => f(e.payload));
+}

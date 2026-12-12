@@ -15,3 +15,6 @@ dist/
 
 # Ready-made refusal profiles ship with the app
 !assets/profiles/*.gguf
+
+# The interface build
+crates/desktop/ui/dist/

@@ -11,6 +11,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
 
 if (-not $NoBuild) {
+    Push-Location "$root\crates\desktop\ui"
+    if (-not (Test-Path node_modules)) { npm ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' } }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'the interface could not be built' }
+    Pop-Location
     Push-Location $root
     cargo build --release -p agent-cli -p agent-desktop -p agent-sandbox
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }

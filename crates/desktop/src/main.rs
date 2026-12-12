@@ -1,32 +1,86 @@
-//! Desktop app: a Tauri window over the same core the CLI uses. No separate server process: the core runs in this
-//! process and streams agent and guard events to the web UI.
+//! Desktop app: a window over the same hub the command line uses. The core runs in this process and streams events to
+//! the interface; there is no separate server and no open port except the guard's proxy.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use agentcore::agent::{Agent, AgentEvent};
-use agentcore::app::{self, Session};
-use agentcore::catalog;
-use agentcore::guard::{self, Answer, ApprovalRequest, Approver, GuardEvent};
+use agentcore::changes::{Diff, FileChange, UndoResult};
+use agentcore::guard::{Answer, GuardEvent};
+use agentcore::hub::{Hub, Overview, SessionView, UiEvent};
+use agentcore::hw::Hardware;
+use agentcore::library::{self, HubFile, HubRepo, LibraryModel};
+use agentcore::policy::Permission;
 use agentcore::settings::Settings;
-use agentcore::Mode;
+use agentcore::store::{Hit, Project, SessionMeta};
+use agentcore::{app, catalog, proxy, sandbox, studio, Mode};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, OnceCell};
 
-#[derive(Default)]
-struct AppState {
-    session: tokio::sync::Mutex<Option<Session>>,
-    agent: Arc<tokio::sync::Mutex<Option<Agent>>>,
-    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Answer>>>>,
-    turn: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
-}
+#[cfg(windows)]
+mod snap;
 
 type Res<T> = Result<T, String>;
 fn e<E: std::fmt::Display>(err: E) -> String {
     format!("{err:#}")
+}
+
+#[derive(Default)]
+struct Core {
+    hub: Arc<OnceCell<Hub>>,
+    /// The hardware scan takes a moment and rarely changes
+    hardware: Arc<tokio::sync::Mutex<Option<Hardware>>>,
+    /// A running download or Studio build
+    job: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+impl Core {
+    async fn hub(&self, app: &AppHandle) -> Res<Hub> {
+        let app = app.clone();
+        self.hub
+            .get_or_try_init(|| async move {
+                Hub::start(Arc::new(move |event: UiEvent| {
+                    if let UiEvent::Finished { .. } | UiEvent::Approval { .. } = &event {
+                        // the window is in the background: let the taskbar button say so
+                        if let Some(w) = app.get_webview_window("main").filter(|w| !w.is_focused().unwrap_or(true)) {
+                            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+                        }
+                    }
+                    let _ = app.emit("core", event);
+                }))
+                .await
+            })
+            .await
+            .cloned()
+            .map_err(e)
+    }
+
+    async fn hardware(&self, fresh: bool) -> Res<Hardware> {
+        let mut slot = self.hardware.lock().await;
+        if fresh || slot.is_none() {
+            *slot = Some(tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?);
+        }
+        Ok(slot.clone().unwrap())
+    }
+
+    /// Runs long work that the user can cancel.
+    async fn cancellable<T: Send + 'static>(&self, work: impl std::future::Future<Output = Res<T>> + Send + 'static) -> Res<T> {
+        let task = {
+            let mut job = self.job.lock().unwrap();
+            if job.as_ref().is_some_and(|j| !j.is_finished()) {
+                return Err("Something else is still running. Wait for it or cancel it first.".into());
+            }
+            let task = tokio::spawn(work);
+            *job = Some(task.abort_handle());
+            task
+        };
+        match task.await {
+            Ok(r) => r,
+            Err(err) if err.is_cancelled() => Err("Cancelled.".into()),
+            Err(err) => Err(e(err)),
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -37,21 +91,21 @@ struct Progress {
 }
 
 fn progress(app: &AppHandle, what: &str) -> impl Fn(u64, Option<u64>) + Send + Sync {
-    let app = app.clone();
-    let what = what.to_string();
-    let last = Mutex::new(0u64);
+    let (app, what, last) = (app.clone(), what.to_string(), Mutex::new(None::<std::time::Instant>));
     move |done, total| {
         let mut l = last.lock().unwrap();
-        if done >= *l + 1_000_000 || Some(done) == total {
-            *l = done;
+        if l.is_none_or(|t| t.elapsed().as_millis() > 200) || Some(done) == total {
+            *l = Some(std::time::Instant::now());
             let _ = app.emit("progress", Progress { what: what.clone(), done, total });
         }
     }
 }
 
+// ------------------------------------------------------------------ app
+
 #[tauri::command]
-fn status() -> app::Status {
-    app::status()
+async fn overview(app: AppHandle, core: State<'_, Core>) -> Res<Overview> {
+    core.hub(&app).await?.overview().await.map_err(e)
 }
 
 #[derive(Serialize, Default)]
@@ -68,8 +122,14 @@ fn launch_args() -> LaunchArgs {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--project" => { out.project = args.get(i + 1).cloned(); i += 1; }
-            "--task" => { out.task = args.get(i + 1).cloned(); i += 1; }
+            "--project" => {
+                out.project = args.get(i + 1).cloned();
+                i += 1;
+            }
+            "--task" => {
+                out.task = args.get(i + 1).cloned();
+                i += 1;
+            }
             a if !a.starts_with('-') && PathBuf::from(a).is_dir() => out.project = Some(a.to_string()),
             _ => {}
         }
@@ -78,17 +138,225 @@ fn launch_args() -> LaunchArgs {
     out
 }
 
+/// Shows the window once the interface has drawn itself, so it never flashes empty.
+#[tauri::command]
+fn ready(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 #[tauri::command]
 fn purposes() -> Vec<(String, String)> {
     catalog::PURPOSES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
 }
 
 #[tauri::command]
-fn save_answers(purpose: String, consent: bool) -> Res<()> {
-    let mut s = Settings::load();
-    s.purpose = Some(purpose);
-    s.hardware_consent = consent;
-    s.save().map_err(e)
+async fn save_settings(app: AppHandle, core: State<'_, Core>, settings: Settings) -> Res<()> {
+    let before = Settings::load();
+    settings.save().map_err(e)?;
+    let hub = core.hub(&app).await?;
+    hub.settings_changed().await;
+    if before.sandbox_off != settings.sandbox_off {
+        hub.containment_changed().await;
+    }
+    Ok(())
+}
+
+async fn pick(app: &AppHandle, folder: bool) -> Option<PathBuf> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = oneshot::channel();
+    let done = move |f: Option<tauri_plugin_dialog::FilePath>| drop(tx.send(f.and_then(|p| p.into_path().ok())));
+    if folder {
+        app.dialog().file().set_title("Open a project folder").pick_folder(done);
+    } else {
+        app.dialog().file().set_title("Add a model file").add_filter("Model files", &["gguf"]).pick_file(done);
+    }
+    rx.await.ok().flatten()
+}
+
+/// Shows a file or folder of a project in Explorer. Only paths inside the project are accepted.
+#[tauri::command]
+async fn reveal(app: AppHandle, core: State<'_, Core>, project: i64, path: String) -> Res<()> {
+    let root = core.hub(&app).await?.store().project(project).map_err(e)?.path;
+    let full = agentcore::policy::normalize(std::path::Path::new(&root), std::path::Path::new(&path));
+    if !full.starts_with(&root) {
+        return Err("That file is outside the project.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let arg = if full.is_dir() { format!("\"{}\"", full.display()) } else { format!("/select,\"{}\"", full.display()) };
+        std::process::Command::new("explorer.exe").raw_arg(arg).spawn().map_err(e)?;
+    }
+    #[cfg(not(windows))]
+    std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(if full.is_dir() { full.as_path() } else { full.parent().unwrap_or(&full) }).spawn().map_err(e)?;
+    Ok(())
+}
+
+/// Opens a web address in your browser. The interface shows you the address first.
+#[tauri::command]
+fn open_link(url: String) -> Res<()> {
+    let url = url::Url::parse(&url).map_err(|_| "That is not a valid address.")?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Only web addresses can be opened.".into());
+    }
+    let opener = if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(url.as_str()).spawn().map(|_| ()).map_err(e)
+}
+
+// ------------------------------------------------------------------ projects and sessions
+
+#[tauri::command]
+async fn open_project(app: AppHandle, core: State<'_, Core>, path: Option<String>) -> Res<Option<Project>> {
+    let dir = match path {
+        Some(p) => PathBuf::from(p),
+        None => match pick(&app, true).await {
+            Some(p) => p,
+            None => return Ok(None),
+        },
+    };
+    if !dir.is_dir() {
+        return Err(format!("{} is not a folder.", dir.display()));
+    }
+    core.hub(&app).await?.open_project(&dir).map(Some).map_err(e)
+}
+
+#[tauri::command]
+async fn update_project(app: AppHandle, core: State<'_, Core>, project: Project) -> Res<()> {
+    core.hub(&app).await?.update_project(project).await.map_err(e)
+}
+
+#[tauri::command]
+async fn remove_project(app: AppHandle, core: State<'_, Core>, id: i64) -> Res<()> {
+    core.hub(&app).await?.remove_project(id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn create_session(app: AppHandle, core: State<'_, Core>, project: i64) -> Res<SessionView> {
+    core.hub(&app).await?.create_session(project).await.map_err(e)
+}
+
+#[tauri::command]
+async fn view(app: AppHandle, core: State<'_, Core>, id: String) -> Res<SessionView> {
+    core.hub(&app).await?.view(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn update_session(app: AppHandle, core: State<'_, Core>, id: String, title: Option<String>, pinned: Option<bool>, archived: Option<bool>) -> Res<SessionMeta> {
+    let change = |m: &mut SessionMeta| {
+        if let Some(t) = title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            (m.title, m.titled_by_user) = (t, true);
+        }
+        m.pinned = pinned.unwrap_or(m.pinned);
+        m.archived = archived.unwrap_or(m.archived);
+    };
+    core.hub(&app).await?.update_session(&id, change).await.map_err(e)
+}
+
+#[tauri::command]
+async fn delete_session(app: AppHandle, core: State<'_, Core>, id: String) -> Res<()> {
+    core.hub(&app).await?.delete_session(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn search(app: AppHandle, core: State<'_, Core>, words: String) -> Res<Vec<Hit>> {
+    core.hub(&app).await?.store().search(&words, 30).map_err(e)
+}
+
+#[tauri::command]
+async fn find_files(app: AppHandle, core: State<'_, Core>, project: i64, words: String) -> Res<Vec<String>> {
+    core.hub(&app).await?.find_files(project, &words).await.map_err(e)
+}
+
+// ------------------------------------------------------------------ working
+
+#[tauri::command]
+async fn send(app: AppHandle, core: State<'_, Core>, id: String, text: String, files: Vec<String>) -> Res<()> {
+    core.hub(&app).await?.send(&id, &text, files).await.map_err(e)
+}
+
+#[tauri::command]
+async fn stop(app: AppHandle, core: State<'_, Core>, id: String) -> Res<()> {
+    core.hub(&app).await?.stop(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn answer(app: AppHandle, core: State<'_, Core>, id: i64, answer: Answer) -> Res<()> {
+    core.hub(&app).await?.answer(id, answer);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_mode(app: AppHandle, core: State<'_, Core>, id: String, off: bool, strength: Option<f32>) -> Res<Mode> {
+    core.hub(&app).await?.set_mode(&id, off, strength).await.map_err(e)
+}
+
+#[tauri::command]
+async fn set_permission(app: AppHandle, core: State<'_, Core>, id: String, permission: Permission) -> Res<()> {
+    core.hub(&app).await?.set_permission(&id, permission).await.map_err(e)
+}
+
+#[tauri::command]
+async fn condense(app: AppHandle, core: State<'_, Core>, id: String) -> Res<()> {
+    core.hub(&app).await?.condense(&id).await.map_err(e)
+}
+
+#[tauri::command]
+async fn rewind(app: AppHandle, core: State<'_, Core>, id: String, turn: u32, files: bool, force: bool) -> Res<(String, UndoResult)> {
+    core.hub(&app).await?.rewind(&id, turn, files, force).await.map_err(e)
+}
+
+#[tauri::command]
+async fn changes(app: AppHandle, core: State<'_, Core>, id: String) -> Res<Vec<FileChange>> {
+    core.hub(&app).await?.changes(&id).map_err(e)
+}
+
+#[tauri::command]
+async fn diff(app: AppHandle, core: State<'_, Core>, id: String, ids: Vec<i64>) -> Res<Diff> {
+    core.hub(&app).await?.diff(&id, &ids).await.map_err(e)
+}
+
+#[tauri::command]
+async fn undo(app: AppHandle, core: State<'_, Core>, id: String, paths: Option<Vec<String>>, undo: bool, force: bool) -> Res<UndoResult> {
+    core.hub(&app).await?.undo(&id, paths, undo, force).await.map_err(e)
+}
+
+#[tauri::command]
+async fn events(app: AppHandle, core: State<'_, Core>, id: Option<String>, before: Option<i64>) -> Res<Vec<GuardEvent>> {
+    core.hub(&app).await?.store().events(id.as_deref(), before, 200).map_err(e)
+}
+
+// ------------------------------------------------------------------ models
+
+/// Loads the model ahead of time: called when you start typing.
+#[tauri::command]
+async fn wake(app: AppHandle, core: State<'_, Core>) -> Res<()> {
+    core.hub(&app).await?.ensure_engine().await.map(|_| ()).map_err(e)
+}
+
+#[tauri::command]
+async fn unload(app: AppHandle, core: State<'_, Core>) -> Res<()> {
+    core.hub(&app).await?.unload().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn hardware(core: State<'_, Core>, fresh: bool) -> Res<Hardware> {
+    core.hardware(fresh).await
+}
+
+#[tauri::command]
+async fn models(core: State<'_, Core>) -> Res<Vec<LibraryModel>> {
+    Ok(library::all(&core.hardware(false).await?))
+}
+
+#[tauri::command]
+async fn choose_model(app: AppHandle, core: State<'_, Core>, id: String) -> Res<()> {
+    library::choose(&id).map_err(e)?;
+    core.hub(&app).await?.unload().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -97,225 +365,167 @@ async fn install_engine(app: AppHandle) -> Res<()> {
 }
 
 #[tauri::command]
-async fn scan_hardware() -> Res<agentcore::hw::Hardware> {
-    tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)
-}
-
-#[derive(Serialize)]
-struct Recommendation {
-    fit: catalog::Fit,
-    installed: bool,
+async fn install_model(app: AppHandle, core: State<'_, Core>, id: String) -> Res<()> {
+    let handle = app.clone();
+    core.cancellable(async move { app::install_model(&id, &progress(&handle, &id)).await.map_err(e) }).await
 }
 
 #[tauri::command]
-async fn recommend() -> Res<Vec<Recommendation>> {
-    let hw = tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?;
-    let purpose = Settings::load().purpose.unwrap_or_else(|| "coding".into());
-    Ok(catalog::recommend(&hw, &purpose).into_iter().map(|f| Recommendation { installed: app::model_ready(&f.model), fit: f }).collect())
+async fn remove_model(app: AppHandle, core: State<'_, Core>, id: String) -> Res<()> {
+    core.hub(&app).await?.unload().await;
+    library::remove(&id).map_err(e)
 }
 
 #[tauri::command]
-async fn install_model(app: AppHandle, id: String) -> Res<()> {
-    app::install_model(&id, &progress(&app, "model")).await.map_err(e)
-}
-
-#[tauri::command]
-async fn pick_folder(app: AppHandle) -> Option<String> {
-    use tauri_plugin_dialog::DialogExt;
-    let (tx, rx) = oneshot::channel();
-    app.dialog().file().pick_folder(move |f| {
-        let _ = tx.send(f.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()));
-    });
-    rx.await.ok().flatten()
-}
-
-#[derive(Serialize)]
-struct SessionInfo {
-    model: String,
-    model_id: String,
-    tested: bool,
-    plan: app::Plan,
-    profile: Option<agentcore::profile::Profile>,
-    load_seconds: f64,
-    workspace: String,
-    proxy_port: u16,
-}
-
-fn approver(app: AppHandle, pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Answer>>>>) -> Approver {
-    Arc::new(move |req: ApprovalRequest| {
-        let (tx, rx) = oneshot::channel();
-        pending.lock().unwrap().insert(req.id, tx);
-        let _ = app.emit("approval", req.clone());
-        let pending = pending.clone();
-        let app = app.clone();
-        Box::pin(async move {
-            let answer = rx.await.unwrap_or(Answer::Deny);
-            pending.lock().unwrap().remove(&req.id);
-            let _ = app.emit("approval-closed", req.id);
-            answer
-        })
-    })
-}
-
-#[tauri::command]
-async fn start_session(app: AppHandle, state: State<'_, AppState>, workspace: String) -> Res<SessionInfo> {
-    let dir = PathBuf::from(&workspace);
-    if !dir.is_dir() {
-        return Err(format!("{workspace} is not a folder."));
+async fn add_model_file(app: AppHandle) -> Res<Option<String>> {
+    match pick(&app, false).await {
+        Some(p) => library::add_file(&p, "", "").await.map(Some).map_err(e),
+        None => Ok(None),
     }
-    if let Some(h) = state.turn.lock().unwrap().take() {
-        h.abort();
+}
+
+#[tauri::command]
+async fn hub_search(words: String) -> Res<Vec<HubRepo>> {
+    library::hub_search(&words).await.map_err(e)
+}
+
+#[tauri::command]
+async fn hub_files(core: State<'_, Core>, repo: String) -> Res<Vec<HubFile>> {
+    library::hub_files(&repo, &core.hardware(false).await?).await.map_err(e)
+}
+
+#[tauri::command]
+async fn hub_install(app: AppHandle, core: State<'_, Core>, repo: String, file: HubFile, license: String) -> Res<String> {
+    let handle = app.clone();
+    core.cancellable(async move { library::hub_install(&repo, &file, &license, &progress(&handle, &file.path)).await.map_err(e) }).await
+}
+
+#[tauri::command]
+fn cancel(core: State<'_, Core>) {
+    if let Some(j) = core.job.lock().unwrap().take() {
+        j.abort();
     }
-    *state.agent.lock().await = None;
-    let mut slot = state.session.lock().await;
-    if slot.is_none() {
-        let s = app::start_session(Some(approver(app.clone(), state.pending.clone())), dir.clone()).await.map_err(e)?;
-        // forward guard events to the UI as they happen
-        let mut rx = s.guard.events.subscribe();
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            while let Ok(ev) = rx.recv().await {
-                let _ = handle.emit("guard", ev);
+}
+
+// ------------------------------------------------------------------ studio
+
+#[tauri::command]
+async fn build_profile(app: AppHandle, core: State<'_, Core>) -> Res<studio::Outcome> {
+    let hub = core.hub(&app).await?;
+    let spec = library::current().ok_or("Choose a model first.")?;
+    let handle = app.clone();
+    let work = async move {
+        let build = async {
+            let hw = tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?;
+            let plan = app::plan(spec.footprint, &hw, 0);
+            let sink: studio::Sink = Arc::new(move |p| drop(handle.emit("studio", p)));
+            studio::build(&spec.path, &spec.sha256, plan.device, plan.placement, sink).await.map_err(e)
+        };
+        hub.with_free_gpu(build).await.map_err(e)?
+    };
+    core.cancellable(work).await
+}
+
+#[tauri::command]
+async fn compare(app: AppHandle, core: State<'_, Core>, question: String, strength: Option<f32>) -> Res<(String, String)> {
+    core.hub(&app).await?.compare(&question, strength).await.map_err(e)
+}
+
+// ------------------------------------------------------------------ protection
+
+#[tauri::command]
+async fn sandbox_setup(app: AppHandle, core: State<'_, Core>) -> Res<Vec<String>> {
+    let steps = tokio::task::spawn_blocking(|| sandbox::setup(false)).await.map_err(e)?.map_err(e)?;
+    core.hub(&app).await?.containment_changed().await;
+    Ok(steps)
+}
+
+#[tauri::command]
+async fn sandbox_remove(app: AppHandle, core: State<'_, Core>) -> Res<Vec<String>> {
+    let steps = tokio::task::spawn_blocking(sandbox::remove).await.map_err(e)?.map_err(e)?;
+    core.hub(&app).await?.containment_changed().await;
+    Ok(steps)
+}
+
+#[tauri::command]
+async fn sandbox_status() -> Res<sandbox::Status> {
+    tokio::task::spawn_blocking(sandbox::status).await.map_err(e)
+}
+
+#[tauri::command]
+async fn sandbox_test() -> Res<Vec<agent_sandbox::Probe>> {
+    let proxy = proxy::start().await.map_err(e)?;
+    sandbox::self_test(proxy.port).await.map_err(e)
+}
+
+/// Memory of this app (with its web view) and of the engine, in MB. Asked for only while it is on screen.
+#[derive(Serialize)]
+struct Usage {
+    app_mb: u64,
+    engine_mb: u64,
+}
+
+#[tauri::command]
+async fn usage() -> Res<Usage> {
+    tokio::task::spawn_blocking(|| {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_memory());
+        let me = sysinfo::get_current_pid().map_err(e)?;
+        let mut u = Usage { app_mb: 0, engine_mb: 0 };
+        for (pid, p) in sys.processes() {
+            // this process and everything it started
+            let mut at = Some(*pid);
+            let mine = (0..6).any(|_| match at {
+                Some(a) if a == me => true,
+                Some(a) => {
+                    at = sys.process(a).and_then(|p| p.parent());
+                    false
+                }
+                None => false,
+            });
+            if mine {
+                let mb = p.memory() / 1_048_576;
+                if p.name().to_string_lossy().starts_with("llama-server") {
+                    u.engine_mb += mb;
+                } else {
+                    u.app_mb += mb;
+                }
             }
-        });
-        *slot = Some(s);
-    }
-    let s = slot.as_ref().unwrap();
-    let agent = Agent::new(s.engine.clone(), s.guard.clone(), dir.clone(), s.proxy.env(), Mode::Original);
-    *state.agent.lock().await = Some(agent);
-    Ok(SessionInfo {
-        model: s.model.name.to_string(),
-        model_id: s.model.id.to_string(),
-        tested: s.model.tested,
-        plan: s.plan.clone(),
-        profile: s.profile.clone(),
-        load_seconds: s.engine.load_seconds,
-        workspace: dir.display().to_string(),
-        proxy_port: s.proxy.port,
+        }
+        Ok(u)
     })
-}
-
-#[tauri::command]
-async fn set_mode(state: State<'_, AppState>, unrestricted: bool, strength: Option<f32>) -> Res<String> {
-    let session = state.session.lock().await;
-    let s = session.as_ref().ok_or("No session yet.")?;
-    let mode = if unrestricted {
-        let p = s.profile.as_ref().ok_or("This model has no refusal profile yet.")?;
-        let v = strength.unwrap_or(p.recommended).clamp(0.125, 2.0);
-        Mode::Unrestricted((v * 8.0).round() / 8.0)
-    } else {
-        Mode::Original
-    };
-    if let Some(a) = state.agent.lock().await.as_mut() {
-        a.set_mode(mode);
-    }
-    Ok(mode.label())
-}
-
-#[tauri::command]
-async fn send(app: AppHandle, state: State<'_, AppState>, text: String) -> Res<()> {
-    let agent = state.agent.clone();
-    if agent.lock().await.is_none() {
-        return Err("Open a project folder first.".into());
-    }
-    let handle = app.clone();
-    let task = tauri::async_runtime::spawn(async move {
-        let mut guard = agent.lock().await;
-        let Some(a) = guard.as_mut() else { return };
-        let sink_app = handle.clone();
-        let sink: agentcore::agent::EventSink = Arc::new(move |ev: AgentEvent| {
-            let _ = sink_app.emit("agent", ev);
-        });
-        let started = std::time::Instant::now();
-        let _ = a.run(&text, sink).await;
-        let _ = handle.emit("turn-done", started.elapsed().as_secs_f64());
-    });
-    *state.turn.lock().unwrap() = Some(task); // aborting it drops the engine request, which stops generation
-    Ok(())
-}
-
-#[tauri::command]
-async fn stop_turn(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
-    // Deny any open question, then let the turn finish its current step (the engine request ends on its own).
-    for (_, tx) in state.pending.lock().unwrap().drain() {
-        let _ = tx.send(Answer::Deny);
-    }
-    if let Some(h) = state.turn.lock().unwrap().take() {
-        h.abort();
-    }
-    let _ = app.emit("turn-done", 0.0);
-    Ok(())
-}
-
-#[tauri::command]
-async fn new_task(state: State<'_, AppState>) -> Res<()> {
-    if let Some(a) = state.agent.lock().await.as_mut() {
-        a.reset();
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn answer_approval(state: State<'_, AppState>, id: u64, answer: String) -> Res<()> {
-    let a = match answer.as_str() {
-        "allow_once" => Answer::AllowOnce,
-        "allow_always" => Answer::AllowAlways,
-        _ => Answer::Deny,
-    };
-    if let Some(tx) = state.pending.lock().unwrap().remove(&id) {
-        let _ = tx.send(a);
-    }
-    Ok(())
-}
-
-/// Builds a refusal profile for the current model. Stops the running session first: the GPU holds one model.
-#[tauri::command]
-async fn build_profile(app: AppHandle, state: State<'_, AppState>) -> Res<agentcore::studio::Outcome> {
-    if let Some(h) = state.turn.lock().unwrap().take() {
-        h.abort();
-    }
-    *state.agent.lock().await = None;
-    if let Some(s) = state.session.lock().await.take() {
-        s.engine.stop();
-    }
-    let st = app::status();
-    let m = st.model.as_deref().and_then(catalog::find).ok_or("Set up a model first.")?;
-    let hw = tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?;
-    let plan = app::plan(app::Footprint::of(m), &hw, 0);
-    let handle = app.clone();
-    let sink: agentcore::studio::Sink = Arc::new(move |p| {
-        let _ = handle.emit("studio", p);
-    });
-    agentcore::studio::build(&agentcore::engine::model_path(m.file), m.sha256, plan.device, plan.placement, sink).await.map_err(e)
-}
-
-#[tauri::command]
-async fn guard_history(state: State<'_, AppState>) -> Res<Vec<GuardEvent>> {
-    match state.session.lock().await.as_ref() {
-        Some(s) => Ok(s.guard.history()),
-        None => Ok(guard::read_log(500)),
-    }
+    .await
+    .map_err(e)?
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
+        .manage(Core::default())
         .invoke_handler(tauri::generate_handler![
-            status, launch_args, purposes, save_answers, install_engine, scan_hardware, recommend, install_model, pick_folder,
-            start_session, set_mode, build_profile, send, stop_turn, new_task, answer_approval, guard_history
+            overview, launch_args, ready, purposes, save_settings, reveal, open_link, open_project, update_project, remove_project, create_session, view, update_session, delete_session, search, find_files, send, stop, answer, set_mode, set_permission,
+            condense, rewind, changes, diff, undo, events, wake, unload, hardware, models, choose_model, install_engine, install_model, remove_model, add_model_file, hub_search, hub_files, hub_install, cancel, build_profile, compare,
+            sandbox_setup, sandbox_remove, sandbox_status, sandbox_test, usage
         ])
+        .setup(|app| {
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                snap::install(&w);
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                // stop the engine with the window: it holds GPU memory
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // save what a running session has done and free the GPU before the app goes away
                 let app = window.app_handle().clone();
-                let state = app.state::<AppState>();
-                let taken = match state.session.try_lock() {
-                    Ok(mut s) => s.take(),
-                    Err(_) => None,
-                };
-                if let Some(s) = taken {
-                    s.engine.stop();
+                if let Some(hub) = app.state::<Core>().hub.get().cloned() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), hub.shut_down()).await;
+                        app.exit(0);
+                    });
                 }
             }
         })

@@ -321,6 +321,7 @@ mod windows {
                     }
                 }
             }
+            c.projects.retain(|p, _| Path::new(p).exists()); // folders that were deleted took their permissions along
             c.projects.insert(key, cap.clone());
             save(&c)?;
         }
