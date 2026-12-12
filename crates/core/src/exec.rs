@@ -178,13 +178,16 @@ fn blocked_hint(output: &str) -> Option<Blocked> {
 pub async fn run(req: Request<'_>, on_output: OnOutput) -> Result<Outcome> {
     let mut input: Option<Vec<u8>> = None;
     let mut cmd;
+    // Python recognises outdated compiled files by the second and the size only: a fix made right after a test run
+    // could be tested with the old code. Without these files that can't happen.
+    let env: Vec<_> = req.env.iter().cloned().chain([("PYTHONDONTWRITEBYTECODE".to_string(), "1".to_string())]).collect();
     if req.containment.enforced() {
         sandbox::check().context("The sandbox stopped working, so the command was not run")?;
         #[cfg(windows)]
         let line = shell_line(req.command, req.project)?;
         #[cfg(not(windows))]
         let line = req.command.to_string();
-        let (c, i) = sandbox::command(&line, req.project, req.env, req.allow_local)?;
+        let (c, i) = sandbox::command(&line, req.project, &env, req.allow_local)?;
         cmd = c;
         input = Some(i);
     } else {
@@ -200,7 +203,7 @@ pub async fn run(req: Request<'_>, on_output: OnOutput) -> Result<Outcome> {
             cmd = tokio::process::Command::new("sh");
             cmd.args(["-c", req.command]).process_group(0);
         }
-        cmd.current_dir(req.project).envs(req.env.iter().cloned());
+        cmd.current_dir(req.project).envs(env);
     }
     cmd.stdin(if input.as_ref().is_some_and(|i| !i.is_empty()) { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = cmd.spawn().context("Could not start the shell")?;
@@ -345,6 +348,21 @@ mod tests {
     fn a_leftover_background_program_does_not_hold_the_command() {
         let t = std::time::Instant::now();
         let o = basic("Start-Process -NoNewWindow ping -ArgumentList '-n','30','127.0.0.1'; Write-Output done", 25);
+        assert!(!o.timed_out && o.output.contains("done") && t.elapsed().as_secs() < 12, "{o:?} {:?}", t.elapsed());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commands_on_unix() {
+        assert_eq!(basic("exit 3", 30).code, Some(3));
+        let o = basic("echo \"it's \\\"quoted\\\" ünï ✓\"; pwd", 30);
+        let here = std::env::temp_dir().canonicalize().unwrap();
+        assert_eq!((o.code, o.output.trim()), (Some(0), format!("it's \"quoted\" ünï ✓\n{}", here.display()).as_str()));
+        let t = std::time::Instant::now();
+        let o = basic("echo started; sleep 30", 3);
+        assert!(o.timed_out && o.output.contains("started") && t.elapsed().as_secs() < 10);
+        let t = std::time::Instant::now();
+        let o = basic("sleep 30 & echo done", 25);
         assert!(!o.timed_out && o.output.contains("done") && t.elapsed().as_secs() < 12, "{o:?} {:?}", t.elapsed());
     }
 

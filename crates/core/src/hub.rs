@@ -747,7 +747,8 @@ impl Hub {
         for id in ids {
             let _ = self.stop(&id).await;
         }
-        self.unload().await;
+        // An engine that is still loading holds this up, and there is no need to wait for it: it can't outlive us.
+        let _ = tokio::time::timeout(Duration::from_secs(1), self.unload()).await;
     }
 
     /// Condenses the conversation now, to make room or to leave an old topic behind.

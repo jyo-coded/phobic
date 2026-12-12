@@ -353,7 +353,17 @@ impl Engine {
             Placement::Gpu => args.extend(["-ngl".into(), "99".into(), "-lm".into(), "none".into()]),
             // the engine measures what fits and, for expert models, moves experts out first
             Placement::Experts | Placement::Split => args.extend(["--fit".into(), "on".into(), "--fit-target".into(), "384".into()]),
-            Placement::Cpu => args.extend(["-ngl".into(), "0".into()]),
+            Placement::Cpu => {
+                args.extend(["-ngl".into(), "0".into()]);
+                // Here the engine keeps its own copy, arranged for the processor, so a mapped file is in RAM twice:
+                // 4.9 GB instead of 3.1 GB for the 4B model. Mapping stays for models that only just fit.
+                let size = std::fs::metadata(&opts.model).map(|m| m.len()).unwrap_or(u64::MAX);
+                let mut sys = sysinfo::System::new();
+                sys.refresh_memory();
+                if size.saturating_add(1 << 30) < sys.available_memory() {
+                    args.extend(["-lm".into(), "none".into()]);
+                }
+            }
         }
         let mut rels = Vec::new();
         for adapter in &opts.adapters {
@@ -376,6 +386,15 @@ impl Engine {
         // Linux and macOS find the engine's libraries beside it
         cmd.env("LD_LIBRARY_PATH", engine_dir()).env("DYLD_LIBRARY_PATH", engine_dir());
         cmd.args(&args).current_dir(&home).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+        #[cfg(target_os = "linux")]
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            // what the job below does on Windows: the engine ends with the app, also when that is killed
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
         let child = hidden(&mut cmd).spawn().context("could not start the engine")?;
         let pid = child.id();
         // the engine lives in a job owned by this process: if the app exits or crashes, the engine goes with it

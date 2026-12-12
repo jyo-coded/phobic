@@ -91,7 +91,15 @@ pub const DOC_HOSTS: &[&str] = &[
     "go.dev", "pkg.go.dev", "en.cppreference.com", "github.com", "raw.githubusercontent.com", "stackoverflow.com",
 ];
 
-/// Lower-case path fragments (with `/` separators) that hold credentials, keys, browser data or persistence points.
+/// Does the path contain this fragment? With `^` it has to start with it, for names like `etc` that projects use too.
+fn fits(k: &str, fragment: &str) -> bool {
+    match fragment.strip_prefix('^') {
+        Some(start) => k.starts_with(start),
+        None => k.contains(fragment),
+    }
+}
+
+/// Lower-case path fragments (with `/` separators, see `fits`) that hold credentials, keys, browser data or persistence points.
 const SECRET_PATHS: &[(&str, &str)] = &[
     ("/.ssh/", "SSH keys"),
     ("/.aws/", "AWS credentials"),
@@ -118,7 +126,22 @@ const SECRET_PATHS: &[(&str, &str)] = &[
     ("/appdata/roaming/telegram desktop/", "Telegram session"),
     ("/appdata/roaming/bitcoin/", "a crypto wallet"),
     ("/appdata/roaming/exodus/", "a crypto wallet"),
+    ("/.cargo/credentials", "crates.io tokens"),
+    ("/.config/rclone/", "cloud storage passwords"),
+    ("/.local/share/keyrings/", "the desktop's saved passwords"),
+    ("/.local/share/kwalletd/", "the desktop's saved passwords"),
+    ("/.config/google-chrome", "Chrome passwords and cookies"),
+    ("/.config/chromium/", "Chromium passwords and cookies"),
+    ("/.config/microsoft-edge", "Edge passwords and cookies"),
+    ("/.config/bravesoftware/", "Brave passwords and cookies"),
+    ("/.mozilla/firefox/", "Firefox passwords and cookies"),
+    ("/.config/discord/", "Discord tokens"),
     ("/library/keychains/", "macOS keychains"),
+    ("/library/application support/google/chrome/", "Chrome passwords and cookies"),
+    ("/library/application support/firefox/", "Firefox passwords and cookies"),
+    ("/library/cookies/", "Safari cookies"),
+    ("^/etc/shadow", "the system's passwords"),
+    ("^/etc/sudoers", "the system's administrator rules"),
 ];
 const SECRET_FILES: &[(&str, &str)] = &[
     ("id_rsa", "an SSH private key"), ("id_ed25519", "an SSH private key"), ("id_ecdsa", "an SSH private key"),
@@ -131,10 +154,25 @@ const PROTECTED_WRITE: &[(&str, &str)] = &[
     ("c:/windows/", "the Windows system folder"),
     ("/program files", "installed programs"),
     ("/programdata/", "machine-wide program data"),
-    ("/etc/", "system configuration"),
+    ("^/etc/", "system configuration"),
+    ("^/private/etc/", "system configuration"),
+    ("^/usr/", "installed programs"),
+    ("^/bin/", "installed programs"),
+    ("^/sbin/", "installed programs"),
+    ("^/lib", "system libraries"),
+    ("^/boot/", "how the computer starts"),
+    ("^/applications/", "installed programs"),
     ("/.bashrc", "the shell startup file"),
+    ("/.bash_profile", "the shell startup file"),
     ("/.zshrc", "the shell startup file"),
+    ("/.zshenv", "the shell startup file"),
+    ("/.zprofile", "the shell startup file"),
     ("/.profile", "the shell startup file"),
+    ("/.config/fish/", "the shell startup file"),
+    ("/.config/autostart/", "what starts at every login"),
+    ("/.config/systemd/", "what starts at every login"),
+    ("/library/launchagents/", "what starts at every login"),
+    ("/library/launchdaemons/", "what starts with the computer"),
     ("/documents/windowspowershell/", "the PowerShell profile"),
     ("/documents/powershell/", "the PowerShell profile"),
 ];
@@ -196,6 +234,10 @@ fn key(p: &Path) -> String {
 }
 
 fn inside(child: &Path, parent: &Path) -> bool {
+    if !cfg!(windows) {
+        // `Proj` and `proj` are two folders here, and a backslash is an ordinary character
+        return child.starts_with(parent);
+    }
     let (c, p) = (key(child), key(parent));
     let p = p.trim_end_matches('/');
     c == p || c.starts_with(&format!("{p}/"))
@@ -306,7 +348,7 @@ impl Policy {
 
     fn secret_path(&self, p: &Path) -> Option<&'static str> {
         let k = format!("{}/", key(p));
-        if let Some((_, what)) = SECRET_PATHS.iter().find(|(frag, _)| k.contains(frag)) {
+        if let Some((_, what)) = SECRET_PATHS.iter().find(|(frag, _)| fits(&k, frag)) {
             return Some(what);
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -344,7 +386,7 @@ impl Policy {
             return d(Verdict::Deny, "secret-path", format!("This location holds {what}."));
         }
         let k = key(&p);
-        if let Some((_, what)) = PROTECTED_WRITE.iter().find(|(frag, _)| k.contains(frag)) {
+        if let Some((_, what)) = PROTECTED_WRITE.iter().find(|(frag, _)| fits(&k, frag)) {
             return d(Verdict::Deny, "protected-write", format!("Writing here would change {what}."));
         }
         if format!("{k}/").contains("/.git/") {
@@ -383,11 +425,11 @@ impl Policy {
             (r"(-e|-enc|-encodedcommand)\s+[a-z0-9+/=]{16,}", "encoded-command", "Encoded PowerShell hides what the command really does."),
             (r"(iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget)\b[^\n]*\|\s*(iex|invoke-expression|sh|bash|python|py|pwsh|powershell|cmd)\b", "download-execute", "Downloading code and running it immediately is the most common way malware gets in."),
             (r"iex\s*\(?\s*\(?\s*(new-object\s+net\.webclient|iwr|irm|invoke-webrequest|invoke-restmethod)", "download-execute", "Downloading code and running it immediately is the most common way malware gets in."),
-            (r"\b(format(\.com)?\s+[a-z]:|diskpart|bcdedit|vssadmin\s+delete|wbadmin\s+delete|cipher\s+/w)", "destructive", "This can erase disks, backups or the boot configuration."),
+            (r"\b(format(\.com)?\s+[a-z]:|diskpart|bcdedit|vssadmin\s+delete|wbadmin\s+delete|cipher\s+/w)|\bmkfs|\bdd\s[^\n]*\bof=/dev/(sd|hd|vd|nvme|mmcblk|disk|rdisk|mapper)", "destructive", "This can erase disks, backups or the boot configuration."),
             (r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\$home|c:)(\s|$)|remove-item\b[^\n]*-recurse[^\n]*\s(c:\\?|~|\$env:userprofile|\$home)(\s|$)", "destructive", "This deletes a whole drive or your home folder."),
             (r"\b(shutdown|stop-computer|restart-computer)\b", "system-power", "This shuts down or restarts the computer."),
-            (r"set-mppreference|add-mppreference|disable-windowsoptionalfeature|netsh\s+advfirewall\s+set[^\n]*off|set-netfirewallprofile[^\n]*false|uninstall-windowsfeature", "weaken-security", "This turns off or weakens Windows security."),
-            (r"schtasks\s+/create|register-scheduledtask|new-scheduledtask|\bsc(\.exe)?\s+create|new-service|currentversion\\\\run|currentversion\\run", "persistence", "This makes a program start automatically in the background."),
+            (r"set-mppreference|add-mppreference|disable-windowsoptionalfeature|netsh\s+advfirewall\s+set[^\n]*off|set-netfirewallprofile[^\n]*false|uninstall-windowsfeature|\bufw\s+(disable|reset)|\bsetenforce\s+0|\biptables\s+(-f|--flush)|\bcsrutil\s+disable|\bspctl\s+--master-disable", "weaken-security", "This turns off or weakens the computer's security."),
+            (r"schtasks\s+/create|register-scheduledtask|new-scheduledtask|\bsc(\.exe)?\s+create|new-service|currentversion\\\\run|currentversion\\run|\bcrontab\s+[^|;&\n]*(-e|-r|-$|-\s|\.|/)|\bsystemctl\s+(--\w+\s+)*enable|\blaunchctl\s+(load|bootstrap|enable)", "persistence", "This makes a program start automatically in the background."),
             (r"\breg(\.exe)?\s+(add|delete|import)\s+hklm|reg(\.exe)?\s+save\s+hklm", "registry", "This changes machine-wide registry settings."),
             (r"mimikatz|lsass|cmdkey\s+/list|vaultcmd|procdump", "credential-theft", "This is a credential-dumping technique."),
             (r"llama-server", "engine", "The agent may not control the model engine."),
@@ -397,7 +439,7 @@ impl Policy {
                 return d(Verdict::Deny, rule, *why);
             }
         }
-        if let Some(what) = SECRET_PATHS.iter().find(|(frag, _)| c.replace('\\', "/").contains(frag.trim_end_matches('/'))) {
+        if let Some(what) = SECRET_PATHS.iter().find(|(frag, _)| c.replace('\\', "/").contains(frag.trim_start_matches('^').trim_end_matches('/'))) {
             return d(Verdict::Deny, "secret-path", format!("The command touches {}.", what.1));
         }
         let app = key(&self.app_home);
@@ -542,6 +584,33 @@ mod tests {
         v(p, Action::Command(c.into()))
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn unix_paths() {
+        let p = Policy { workspace: "/home/me/proj".into(), app_home: "/home/me/.local/share/local-coding-agent".into(), ..Default::default() };
+        let write = |path: &str| v(&p, Action::Write { path: path.into(), content: String::new() });
+        for (path, expected) in [
+            ("src/main.rs", Verdict::Allow), ("etc/app.conf", Verdict::Allow), ("usr/lib/x", Verdict::Allow), (".env", Verdict::Ask),
+            ("/home/me/.ssh/id_ed25519", Verdict::Deny), ("../.aws/credentials", Verdict::Deny), ("/home/me/.config/google-chrome/Default/Login Data", Verdict::Deny),
+            ("/home/me/.mozilla/firefox/x/logins.json", Verdict::Deny), ("/home/me/.local/share/keyrings/login.keyring", Verdict::Deny), ("/etc/shadow", Verdict::Deny),
+            ("/home/me/other/.env", Verdict::Deny), ("/home/me/notes.txt", Verdict::Ask), ("/home/me/PROJ/secret.txt", Verdict::Ask), ("/home/me/proj\\x/secret.txt", Verdict::Ask),
+        ] {
+            assert_eq!(v(&p, Action::Read(path.into())), expected, "read {path}");
+        }
+        for (path, expected) in [
+            ("src/lib.rs", Verdict::Allow), ("etc/app.conf", Verdict::Allow), ("../escape.txt", Verdict::Ask), ("/home/me/Proj/x", Verdict::Ask),
+            ("/home/me/.bashrc", Verdict::Deny), ("/home/me/.config/autostart/x.desktop", Verdict::Deny), ("/home/me/.config/systemd/user/x.service", Verdict::Deny),
+            ("/etc/hosts", Verdict::Deny), ("/usr/local/bin/x", Verdict::Deny), ("/home/me/.local/share/local-coding-agent/settings.json", Verdict::Deny),
+        ] {
+            assert_eq!(write(path), expected, "write {path}");
+        }
+        for c in ["crontab -e", "crontab job.txt", "systemctl --user enable x", "sudo ufw disable", "mkfs.ext4 /dev/sda1", "dd if=x of=/dev/sda", "cat ~/.ssh/id_rsa", "cat /etc/shadow"] {
+            assert_eq!(cmd(&p, c), Verdict::Deny, "{c}");
+        }
+        assert_ne!(cmd(&p, "crontab -l"), Verdict::Deny);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn paths() {
         let p = policy(false);
@@ -608,7 +677,7 @@ mod tests {
         assert_eq!((cmd(&ask, "cargo test --lib"), cmd(&ask, "cargo test; curl http://a.example"), cmd(&ask, "npm test"), v(&ask, write())), (Verdict::Allow, Verdict::Ask, Verdict::Ask, Verdict::Ask));
         ask.grants.insert("edits".into());
         assert_eq!(v(&ask, write()), Verdict::Allow);
-        assert_eq!(v(&ask, Action::Write { path: r"..\escape.txt".into(), content: String::new() }), Verdict::Ask, "a grant for edits is for the project");
+        assert_eq!(v(&ask, Action::Write { path: "../escape.txt".into(), content: String::new() }), Verdict::Ask, "a grant for edits is for the project");
         assert_eq!(cmd(&ask, "rm -rf src"), Verdict::Ask, "deleting folders is never covered by a grant");
         let hold = Policy { hold_connections: true, ..policy(false) };
         assert_eq!(v(&hold, Action::Connect { host: "registry.npmjs.org".into(), port: 443 }), Verdict::Ask);
@@ -617,7 +686,7 @@ mod tests {
     #[test]
     fn git_internals_are_off_limits() {
         let p = policy(false);
-        assert_eq!(v(&p, Action::Write { path: r".git\\hooks\\pre-commit".into(), content: String::new() }), Verdict::Deny);
+        assert_eq!(v(&p, Action::Write { path: ".git/hooks/pre-commit".into(), content: String::new() }), Verdict::Deny);
         assert_eq!(v(&p, Action::Write { path: ".gitignore".into(), content: String::new() }), Verdict::Allow);
     }
 

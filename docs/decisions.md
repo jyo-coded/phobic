@@ -252,6 +252,10 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Status:** Accepted
 - **Decision:** Commands get their own view of the file system and a network with nothing in it. A helper inside passes connections to the guard's proxy through a socket file.
 - **Why:** There is no route to block, so nothing can be forgotten; name lookups and pings are impossible too. bubblewrap is a small, widely packaged program, used unmodified.
+- **Lessons from testing it (Ubuntu 24.04 in WSL):**
+  - Making `.git/hooks` and `.git/config` read-only is not enough: a command could rename `.git` and put its own in place, whose hooks you would run later. `.git` is now a mount of its own, which can't be moved.
+  - File names there are case-sensitive, and a backslash is an ordinary character. The check for "inside the project" now compares exactly on these systems.
+  - The lists of protected places had Windows paths only. Browser profiles, keyrings, autostart folders and shell files of Linux and macOS were added, each with a test.
 
 ## D-018 · The core lives in the app; no background service
 
@@ -281,6 +285,7 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Date:** 2026-12-12
 - **Status:** Accepted
 - **Decision:** Syntax errors are reported to the model right after writing. If code changed, the project's tests run before the turn ends, and failures go back to the model up to three times.
+- **Lesson:** Python recognises outdated compiled files by the second and the file size only. A fix written right after a test run could be tested with the old code, so commands run without writing those files.
 - **Rejected after measuring:** a final pass in which the model compares its work with the request. It did not improve the feature task (0 of 6, as before) and took 60% longer.
 
 ## D-022 · Expert models: the engine's fitting, not its expert cache

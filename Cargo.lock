@@ -41,7 +41,6 @@ dependencies = [
 name = "agent-sandbox"
 version = "0.1.0"
 dependencies = [
- "hex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -59,6 +58,7 @@ dependencies = [
  "futures-util",
  "hex",
  "ignore",
+ "libc",
  "regex",
  "reqwest 0.12.28",
  "rusqlite",

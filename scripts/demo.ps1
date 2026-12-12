@@ -6,9 +6,10 @@
 param([switch]$Run)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root '.dev\demo\textstats'
+$src = Join-Path $root 'demo\textstats'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dst = Join-Path $root ".dev\demo\try-$stamp"
+New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
 Copy-Item $src $dst -Recurse
 $app = Join-Path $root 'dist\agent-desktop.exe'
 $args = @('--project', "`"$dst`"")

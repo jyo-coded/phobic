@@ -77,7 +77,7 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 |---|---|---|
 | Policy (all systems, all modes) | Secrets, system folders, Git's own files, downloads that run at once, weakening security, deleting whole folders (asks) | It judges what a command *says*, not what a program does inside |
 | Sandbox, Windows | Own account; can't open your profile; writes only in the project (capability per project); network filters below the firewall; own desktop and clipboard; can't touch its own controller | Name lookups and pings; reading other projects you opened |
-| Sandbox, Linux | Own view of the files with only the project and developer tools; no network device, only a socket to the guard; own process list; no display | Kernel flaws |
+| Sandbox, Linux | Own view of the files: personal folders, other projects and other drives don't exist in it, everything but the project is read-only, `.git` can't be swapped; no network device, only a socket to the guard; own process list; no display | Reading system files and unusual top-level folders (such as `/data`); kernel flaws |
 | Proxy | Every site is judged and logged with its traffic; private addresses refused, also behind names | Contents of encrypted connections |
 | Undo | Both versions of text files up to 512 KB | Ignored files, files that usually hold secrets, changes outside the project |
 

@@ -146,7 +146,7 @@ async fn protect(what: &str) -> Result<()> {
         }
         _ => {
             let s = sandbox::status();
-            println!("{}", if s.enforced { format!("{GREEN}Enforced by Windows.{RESET}") } else { format!("{YELLOW}Not enforced:{RESET} {}", s.reason) });
+            println!("{}", if s.enforced { format!("{GREEN}Enforced by the operating system.{RESET}") } else { format!("{YELLOW}Not enforced:{RESET} {}", s.reason) });
             for t in &s.tools {
                 println!("  {DIM}may read{RESET} {t}");
             }
@@ -223,7 +223,7 @@ const HELP: &str = "Local coding agent
   agent status          what is installed and where
   agent models          models recommended for this machine
   agent studio          build a refusal profile for the current model (about 15-20 minutes)
-  agent protect setup   let Windows itself enforce the sandbox (one admin prompt)
+  agent protect setup   turn on the enforced sandbox (on Windows: one admin prompt)
   agent protect test    try to escape the sandbox and show what held
 
 Sessions are shared with the desktop app. Type /help inside one to see what else you can do.";
@@ -354,7 +354,11 @@ fn show_guard(n: u32) -> Result<()> {
 fn show_models() {
     let hw = app::scan_hardware();
     let purpose = Settings::load().purpose.unwrap_or_else(|| "coding".into());
-    for f in catalog::recommend(&hw, &purpose) {
+    let fits = catalog::recommend(&hw, &purpose);
+    if fits.is_empty() {
+        println!("No model in the catalog fits this computer: {:.1} GB of RAM and no graphics card with enough memory. 6 GB of RAM are kept free for other programs.", hw.ram_mb as f64 / 1024.0);
+    }
+    for f in fits {
         println!("{:<28} {:>6.1} GB  {:<5} ~{:>3.0} tok/s  {}{}", f.model.name, f.model.size_mb as f64 / 1024.0, f.placement, f.est_tokens_per_s, if f.model.tested { "tested" } else { "untested" }, if app::model_ready(&f.model) { "  [installed]" } else { "" });
     }
 }

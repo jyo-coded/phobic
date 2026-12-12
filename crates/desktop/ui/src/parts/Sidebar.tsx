@@ -73,7 +73,7 @@ export function Sidebar() {
   const Nav = (p: { page: Page; icon: IconName; text: string }) => (
     <button class="line" classList={{ on: app.page === p.page }} onClick={() => go(p.page)}>
       <Icon name={p.icon} />{p.text}
-      <Show when={p.page === "protection" && app.sandbox && !app.sandbox.enforced}><span class="dot need" style="margin-left: auto" title="Commands are not held by Windows yet" /></Show>
+      <Show when={p.page === "protection" && app.sandbox && !app.sandbox.enforced}><span class="dot need" style="margin-left: auto" title="Commands don't run in the sandbox yet" /></Show>
     </button>
   );
   const projectMenu = (p: C.Project): MenuItem[] => [

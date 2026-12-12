@@ -139,7 +139,7 @@ function Details() {
         <dl>
           <dt>Folder</dt><dd class="selectable">{s().project.path}</dd>
           <Show when={s().branch}><dt>Branch</dt><dd>{s().branch}</dd></Show>
-          <dt>Commands</dt><dd>{s().uncontained === null ? "Held in the sandbox by Windows" : `Checked, not held. ${s().uncontained}`}</dd>
+          <dt>Commands</dt><dd>{s().uncontained === null ? "Run in the sandbox" : `Checked, not held. ${s().uncontained}`}</dd>
         </dl>
         <label class="dim" for="check" style="display: block; margin: 14px 0 5px">Command that shows whether the project works</label>
         <input id="check" class="field mono" placeholder={s().check ? `${s().check} (detected)` : "None detected"} value={s().project.settings.check_command} onChange={(e) => settings({ check_command: e.currentTarget.value.trim() })} />

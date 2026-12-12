@@ -34,7 +34,7 @@ impl Drop for Proxy {
         #[cfg(unix)]
         {
             self.sandbox_task.abort();
-            let _ = std::fs::remove_file(crate::sandbox::proxy_socket());
+            let _ = std::fs::remove_file(crate::sandbox::proxy_socket(self.port));
         }
     }
 }
@@ -89,7 +89,7 @@ pub async fn start() -> Result<Proxy> {
     });
     #[cfg(unix)]
     let sandbox_task = {
-        let path = crate::sandbox::proxy_socket();
+        let path = crate::sandbox::proxy_socket(port);
         let _ = std::fs::create_dir_all(path.parent().unwrap());
         let _ = std::fs::remove_file(&path);
         let listener = tokio::net::UnixListener::bind(&path)?;

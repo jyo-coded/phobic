@@ -81,10 +81,11 @@ pub use other::*;
 #[cfg(windows)]
 pub use windows::*;
 
-/// Where the guard's proxy listens for sandboxed commands (Linux: they have no network, only this file).
+/// Where the guard's proxy listens for sandboxed commands (Linux: they have no network, only this file). Named after
+/// the proxy's port, which no other running copy of the app has.
 #[cfg(unix)]
-pub fn proxy_socket() -> PathBuf {
-    dir().join(format!("guard-{}.sock", std::process::id()))
+pub fn proxy_socket(port: u16) -> PathBuf {
+    dir().join(format!("guard-{port}.sock"))
 }
 
 /// macOS and others: no enforced sandbox yet. The guard's checks apply, and the app says so.
@@ -201,12 +202,17 @@ mod linux {
         c.arg("--bind").arg(project).arg(project);
         // Git's hooks and settings stay read-only: a command that could change them would get its code run later by
         // you, outside the sandbox
+        if project.join(".git").is_dir() {
+            let _ = std::fs::create_dir(project.join(".git/hooks")); // or a command could create it
+            // mounted itself, so a command can't move it away and put another one in its place
+            c.arg("--bind").arg(project.join(".git")).arg(project.join(".git"));
+        }
         for f in [".git/hooks", ".git/config"] {
             let p = project.join(f);
             c.arg("--ro-bind-try").arg(&p).arg(&p);
         }
         c.arg("--ro-bind").arg(&bin).arg("/run/agent-sandbox");
-        let socket = proxy_socket();
+        let socket = proxy_socket(port);
         if socket.exists() {
             c.arg("--bind").arg(&socket).arg("/run/guard.sock");
         }

@@ -496,10 +496,90 @@ async fn usage() -> Res<Usage> {
     .map_err(e)?
 }
 
+/// Closing takes a moment: a running turn is saved and the GPU is freed. Starting the app again in that moment reaches
+/// this process, which then starts a new one at the very end.
+mod closing {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    static CLOSING: AtomicBool = AtomicBool::new(false);
+    static AGAIN: Mutex<Option<(Vec<String>, String)>> = Mutex::new(None);
+    const AFTER: &str = "AGENT_AFTER_PROCESS";
+
+    /// Returns true if it is closing already.
+    pub fn begin() -> bool {
+        CLOSING.swap(true, Ordering::SeqCst)
+    }
+
+    /// The app was started again. Returns true if a new one will take over because this one is closing.
+    pub fn start_again(args: &[String], cwd: &str) -> bool {
+        let closing = CLOSING.load(Ordering::SeqCst);
+        if closing {
+            *AGAIN.lock().unwrap() = Some((args.to_vec(), cwd.to_string()));
+        }
+        closing
+    }
+
+    fn start_next() {
+        let Some((args, cwd)) = AGAIN.lock().unwrap().take() else { return };
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).args(args).current_dir(cwd).env(AFTER, std::process::id().to_string()).spawn();
+        }
+    }
+
+    /// Ends the process if it still exists after this time. The normal way out needs a hidden window of the window
+    /// library; `taskkill` closes that one too, and then the app would stay around, invisible, forever.
+    fn end_within(limit: Duration) {
+        std::thread::spawn(move || {
+            std::thread::sleep(limit);
+            start_next();
+            #[cfg(windows)]
+            unsafe {
+                use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+                TerminateProcess(GetCurrentProcess(), 0);
+            }
+            std::process::exit(0);
+        });
+    }
+
+    pub fn finish(app: AppHandle, hub: Hub) {
+        end_within(Duration::from_secs(6));
+        tauri::async_runtime::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(4), hub.shut_down()).await;
+            start_next();
+            end_within(Duration::from_secs(1)); // everything is saved by now
+            app.exit(0);
+        });
+    }
+
+    /// In the new process: wait until the old one is gone, or it would be found and asked to come forward.
+    pub fn wait_for_previous() {
+        let Some(pid) = std::env::var(AFTER).ok().and_then(|p| p.parse::<u32>().ok()) else { return };
+        std::env::remove_var(AFTER);
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+            let p = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !p.is_null() {
+                WaitForSingleObject(p, 10_000);
+                CloseHandle(p);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = pid;
+    }
+}
+
 fn main() {
+    closing::wait_for_previous();
     tauri::Builder::default()
         // one window per installation: starting the app again brings the open one forward (and opens the folder given)
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if closing::start_again(&args[1.min(args.len())..], &cwd) {
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -531,10 +611,9 @@ fn main() {
                 if let Some(hub) = app.state::<Core>().hub.get().cloned() {
                     api.prevent_close();
                     let _ = window.hide();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), hub.shut_down()).await;
-                        app.exit(0);
-                    });
+                    if !closing::begin() {
+                        closing::finish(app, hub);
+                    }
                 }
             }
         })
