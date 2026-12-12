@@ -148,10 +148,12 @@ fn encoded(script: &str) -> String {
 
 /// The shell command line for a command. Encoded on Windows, so no quoting rule can change what runs.
 #[cfg(windows)]
-fn shell_line(command: &str) -> Result<String> {
-    // the exit code of the last program, or 1 after a PowerShell error, becomes ours
+fn shell_line(command: &str, project: &Path) -> Result<String> {
+    // PowerShell falls back to another folder without a word when it can't open the one it was started in: never run
+    // anything there. The exit code of the last program, or 1 after a PowerShell error, becomes ours.
+    let dir = project.to_string_lossy().replace('\'', "''");
     let script = format!(
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $global:LASTEXITCODE=0\n{command}\nif (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }} }}; exit $LASTEXITCODE"
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; try {{ Set-Location -LiteralPath '{dir}' -ErrorAction Stop }} catch {{ [Console]::Error.WriteLine('The project folder cannot be opened: ' + $_); exit 1 }}; $global:LASTEXITCODE=0\n{command}\nif (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }} }}; exit $LASTEXITCODE"
     );
     let line = format!("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand {}", encoded(&script));
     if line.len() > 30_000 {
@@ -179,7 +181,7 @@ pub async fn run(req: Request<'_>, on_output: OnOutput) -> Result<Outcome> {
     if req.containment.enforced() {
         sandbox::check().context("The sandbox stopped working, so the command was not run")?;
         #[cfg(windows)]
-        let line = shell_line(req.command)?;
+        let line = shell_line(req.command, req.project)?;
         #[cfg(not(windows))]
         let line = req.command.to_string();
         let (c, i) = sandbox::command(&line, req.project, req.env, req.allow_local)?;
@@ -188,7 +190,7 @@ pub async fn run(req: Request<'_>, on_output: OnOutput) -> Result<Outcome> {
     } else {
         #[cfg(windows)]
         {
-            let line = shell_line(req.command)?;
+            let line = shell_line(req.command, req.project)?;
             let (exe, args) = line.split_once(' ').unwrap();
             cmd = tokio::process::Command::new(exe);
             cmd.args(args.split(' ')).creation_flags(0x0800_0000);
@@ -316,6 +318,18 @@ mod tests {
         let o = basic("Write-Output \"it's `\"quoted`\" ünï ✓\"", 30);
         assert_eq!((o.code, o.output.trim()), (Some(0), "it's \"quoted\" ünï ✓"));
         assert_eq!(basic("Get-Item C:\\nope-nope", 30).code, Some(1));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn commands_start_in_the_project() {
+        let dir = std::env::temp_dir().join(format!("agent cwd 'test' {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let run_in = |p: &Path| rt.block_on(run(Request { command: "(Get-Location).Path; cmd /c cd", project: p, env: &[], timeout: Duration::from_secs(30), containment: &Containment::Basic { reason: String::new() }, allow_local: false }, Arc::new(|_| {})));
+        let out = run_in(&dir).unwrap().output;
+        assert_eq!(out.lines().filter(|l| l.trim().ends_with(&dir.file_name().unwrap().to_string_lossy().to_string())).count(), 2, "{out}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(windows)]

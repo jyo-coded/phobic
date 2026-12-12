@@ -291,7 +291,8 @@ mod windows {
         }
         parents.sort();
         parents.dedup();
-        config.parents = parents.iter().filter(|p| win::allow_passing(p, &group).is_ok()).map(|p| p.to_string_lossy().to_string()).collect();
+        let kept: Vec<String> = config.parents.iter().filter(|p| !parents.contains(&PathBuf::from(p))).cloned().collect();
+        config.parents = parents.iter().filter(|p| win::allow_passing(p, &group).is_ok()).map(|p| p.to_string_lossy().to_string()).chain(kept).collect();
         config.tools = done.clone();
         Ok(done)
     }
@@ -308,7 +309,18 @@ mod windows {
             win::Drive::Normal => {}
         }
         if !(c.projects.contains_key(&key) && ok(win::describe(project))?.contains(&cap)) {
-            ok(win::open_to_sandbox(project, &group_sid()?, &cap)).context("The sandbox needs permission to open this project")?;
+            let group = group_sid()?;
+            ok(win::open_to_sandbox(project, &group, &cap)).context("The sandbox needs permission to open this project")?;
+            // Programs look at the folders above the project (PowerShell starts in C:\\ when it can't): let them pass,
+            // without seeing what else is in there. Folders outside your profile are readable for everyone anyway.
+            if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+                for dir in project.ancestors().skip(1).take_while(|d| d.starts_with(&profile)) {
+                    let name = dir.to_string_lossy().to_string();
+                    if !c.parents.contains(&name) && win::allow_passing(dir, &group).is_ok() {
+                        c.parents.push(name);
+                    }
+                }
+            }
             c.projects.insert(key, cap.clone());
             save(&c)?;
         }
