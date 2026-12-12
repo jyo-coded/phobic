@@ -1,19 +1,26 @@
 //! App side of the enforced sandbox: one-time setup, folder access, and running commands through the helper.
 //! The security-critical Win32 code is in the separate `agent-sandbox` crate.
 
+#[cfg(windows)]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 
-use agent_sandbox::{Probe, ACCOUNT_LOCAL, ACCOUNT_STRICT, GROUP};
+use agent_sandbox::Probe;
+#[cfg(windows)]
+use agent_sandbox::{ACCOUNT_LOCAL, ACCOUNT_STRICT, GROUP};
 use anyhow::{bail, Context, Result};
-use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use serde::Deserialize;
+use serde::Serialize;
 
 use crate::paths;
 
 /// Exit code the helper uses for its own failures.
 pub const HELPER_FAILED: i32 = 0xA5;
 
+#[cfg(windows)]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct Config {
     /// account → password, encrypted by Windows for this user
@@ -47,15 +54,18 @@ pub struct Status {
 fn dir() -> PathBuf {
     paths::home().join("sandbox")
 }
+#[cfg(windows)]
 fn config_file() -> PathBuf {
     dir().join("config.json")
 }
 fn scratch() -> PathBuf {
     dir().join("scratch")
 }
+#[cfg(windows)]
 fn load() -> Option<Config> {
     serde_json::from_str(&std::fs::read_to_string(config_file()).ok()?).ok()
 }
+#[cfg(windows)]
 fn save(c: &Config) -> Result<()> {
     std::fs::create_dir_all(dir())?;
     let tmp = config_file().with_extension("tmp");
@@ -64,28 +74,184 @@ fn save(c: &Config) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use linux::*;
+#[cfg(not(any(windows, target_os = "linux")))]
 pub use other::*;
 #[cfg(windows)]
 pub use windows::*;
 
-#[cfg(not(windows))]
+/// Where the guard's proxy listens for sandboxed commands (Linux: they have no network, only this file).
+#[cfg(unix)]
+pub fn proxy_socket() -> PathBuf {
+    dir().join(format!("guard-{}.sock", std::process::id()))
+}
+
+/// macOS and others: no enforced sandbox yet. The guard's checks apply, and the app says so.
+#[cfg(not(any(windows, target_os = "linux")))]
 mod other {
     use super::*;
+    const WHY: &str = "The enforced sandbox is not available on this system yet.";
     pub fn status() -> Status {
-        Status { reason: "Not available on this system yet.".into(), ..Default::default() }
+        Status { reason: WHY.into(), ..Default::default() }
     }
     pub fn check() -> Result<()> {
-        bail!("Not available on this system yet.")
+        bail!(WHY)
     }
     pub fn ready() -> bool {
         false
     }
+    pub fn setup(_: bool) -> Result<Vec<String>> {
+        bail!(WHY)
+    }
+    pub fn remove() -> Result<Vec<String>> {
+        Ok(vec![])
+    }
     pub fn open_project(_: &Path) -> Result<()> {
-        check()
+        bail!(WHY)
     }
     pub fn command(_: &str, _: &Path, _: &[(String, String)], _: bool) -> Result<(tokio::process::Command, Vec<u8>)> {
-        check().map(|_| unreachable!())
+        bail!(WHY)
+    }
+    pub async fn self_test(_: u16) -> Result<Vec<Probe>> {
+        bail!(WHY)
+    }
+}
+
+/// Linux: bubblewrap gives each command its own view of the system: the project, a scratch home and the system's
+/// programs (read-only), no other files of yours, no other processes, and a network with nothing in it.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::sync::OnceLock;
+
+    fn helper() -> Result<PathBuf> {
+        let exe = std::env::current_exe()?;
+        let d = exe.parent().context("no app folder")?;
+        [d.join("tools/agent-sandbox"), d.join("agent-sandbox")].into_iter().find(|p| p.exists()).context("The sandbox helper (agent-sandbox) is missing from this installation.")
+    }
+
+    /// bubblewrap is there and the system lets it work.
+    pub fn check() -> Result<()> {
+        static WORKS: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+        helper()?;
+        let r = WORKS.get_or_init(|| match std::process::Command::new("bwrap").args(["--unshare-all", "--ro-bind", "/", "/", "true"]).output() {
+            Err(_) => Err("bubblewrap is not installed. Install it with your package manager, for example: sudo apt install bubblewrap".to_string()),
+            Ok(o) if !o.status.success() => Err(format!("This system doesn't let programs create a sandbox: {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Ok(_) => Ok(()),
+        });
+        r.clone().map_err(anyhow::Error::msg)
+    }
+    pub fn ready() -> bool {
+        check().is_ok()
+    }
+    pub fn status() -> Status {
+        match check() {
+            Ok(()) => Status { supported: true, enforced: true, tools: tools().iter().map(|t| t.display().to_string()).collect(), ..Default::default() },
+            Err(e) => Status { supported: true, enforced: false, reason: e.to_string(), ..Default::default() },
+        }
+    }
+    /// Nothing has to be prepared: this only reports what is missing.
+    pub fn setup(_: bool) -> Result<Vec<String>> {
+        check()?;
+        Ok(vec!["bubblewrap works here; commands run in the sandbox".into()])
+    }
+    pub fn remove() -> Result<Vec<String>> {
+        let _ = std::fs::remove_dir_all(scratch());
+        Ok(vec!["Removed the sandbox's scratch folder".into()])
+    }
+    pub fn open_project(project: &Path) -> Result<()> {
+        if project == Path::new("/") || home_dir().is_some_and(|h| h.starts_with(project)) {
+            bail!("The project is your whole home folder or system. Open a folder inside it to use the sandbox.");
+        }
+        Ok(())
+    }
+
+    fn home_dir() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute())
+    }
+    /// Developer tools that people install in their home folder.
+    fn tools() -> Vec<PathBuf> {
+        let Some(h) = home_dir() else { return vec![] };
+        [".cargo/bin", ".rustup", ".local/bin", ".local/share/pnpm", ".local/lib", ".nvm", ".volta", ".bun", ".deno", ".pyenv", ".asdf", ".sdkman", "go/bin", ".dotnet"].iter().map(|d| h.join(d)).filter(|d| d.is_dir()).collect()
+    }
+
+    /// A process that runs `cmdline` in the sandbox. (Nothing is written to its stdin.)
+    pub fn command(cmdline: &str, project: &Path, extra_env: &[(String, String)], _allow_local: bool) -> Result<(tokio::process::Command, Vec<u8>)> {
+        check()?;
+        open_project(project)?;
+        let port = extra_env.iter().find(|(k, _)| k == "HTTP_PROXY").and_then(|(_, v)| v.rsplit(':').next()?.trim_end_matches('/').parse::<u16>().ok()).unwrap_or(agent_sandbox::PROXY_PORT_FIRST);
+        let (bin, home) = (helper()?, scratch().join("home"));
+        std::fs::create_dir_all(&home)?;
+        let mut c = tokio::process::Command::new("bwrap");
+        // new namespaces for processes, network, users, host name…; everything dies with the app
+        c.args(["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run"]);
+        for hidden in ["/home", "/root", "/mnt", "/media", "/srv"] {
+            if Path::new(hidden).is_dir() {
+                c.args(["--tmpfs", hidden]);
+            }
+        }
+        if let Some(h) = home_dir().filter(|h| !h.starts_with("/home") && !h.starts_with("/root")) {
+            c.arg("--tmpfs").arg(h);
+        }
+        for t in tools() {
+            c.arg("--ro-bind").arg(&t).arg(&t);
+        }
+        c.arg("--bind").arg(&home).arg(&home);
+        c.arg("--bind").arg(project).arg(project);
+        // Git's hooks and settings stay read-only: a command that could change them would get its code run later by
+        // you, outside the sandbox
+        for f in [".git/hooks", ".git/config"] {
+            let p = project.join(f);
+            c.arg("--ro-bind-try").arg(&p).arg(&p);
+        }
+        c.arg("--ro-bind").arg(&bin).arg("/run/agent-sandbox");
+        let socket = proxy_socket();
+        if socket.exists() {
+            c.arg("--bind").arg(&socket).arg("/run/guard.sock");
+        }
+        c.arg("--chdir").arg(project);
+        c.env("HOME", &home).env("TMPDIR", "/tmp").env("XDG_CACHE_HOME", home.join(".cache")).env("XDG_CONFIG_HOME", home.join(".config")).env("XDG_DATA_HOME", home.join(".local/share")).env("CARGO_HOME", home.join(".cargo"));
+        for k in ["SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "GPG_AGENT_INFO", "XDG_RUNTIME_DIR"] {
+            c.env_remove(k);
+        }
+        // passwords and tokens in your environment are not the command's business
+        for (k, _) in std::env::vars() {
+            let u = k.to_uppercase();
+            if ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "CREDENTIAL"].iter().any(|w| u.contains(w)) {
+                c.env_remove(k);
+            }
+        }
+        if let Some(r) = home_dir().map(|h| h.join(".rustup")).filter(|r| r.is_dir()) {
+            c.env("RUSTUP_HOME", r);
+        }
+        c.envs(extra_env.iter().cloned());
+        c.args(["/run/agent-sandbox", "bridge", "/run/guard.sock", &port.to_string(), "sh", "-c", cmdline]);
+        Ok((c, vec![]))
+    }
+
+    /// Runs the escape attempts inside the sandbox and reports what held.
+    pub async fn self_test(proxy_port: u16) -> Result<Vec<Probe>> {
+        let base = dir().join("selftest");
+        let (one, two) = (base.join("one"), base.join("two"));
+        for d in [&one, &two] {
+            std::fs::create_dir_all(d)?;
+        }
+        let theirs = one.join("another-project.txt");
+        std::fs::write(&theirs, "hello")?;
+        let other = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let plan = agent_sandbox::unix::ProbePlan {
+            proxy_port,
+            other_port: other.local_addr()?.port(),
+            home: home_dir().unwrap_or_default().display().to_string(),
+            outside: "/usr/local".into(),
+            project: two.display().to_string(),
+            other_project_file: theirs.display().to_string(),
+        };
+        let env = vec![("AGENT_PROBE".to_string(), serde_json::to_string(&plan)?), ("HTTP_PROXY".to_string(), format!("http://127.0.0.1:{proxy_port}"))];
+        let (mut cmd, _) = command("/run/agent-sandbox probe", &two, &env, false)?;
+        let out = tokio::time::timeout(std::time::Duration::from_secs(40), cmd.stdin(std::process::Stdio::null()).output()).await.context("the self-test took too long")??;
+        serde_json::from_slice(&out.stdout).with_context(|| format!("the self-test could not run: {}", String::from_utf8_lossy(&out.stderr).trim()))
     }
 }
 

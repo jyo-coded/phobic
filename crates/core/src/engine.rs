@@ -24,8 +24,17 @@ use serde_json::{json, Value};
 use crate::{download, paths};
 
 pub const ENGINE_BUILD: &str = "b12977"; // llama.cpp v1.1.1
-const ENGINE_ZIP: &str = "llama-b12977-bin-win-vulkan-x64.zip";
-const ENGINE_SHA256: &str = "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f";
+
+/// The official release file for this system and its SHA-256. Vulkan builds run on NVIDIA, AMD and Intel GPUs.
+const ENGINE_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_64")) {
+    Some(("llama-b12977-bin-win-vulkan-x64.zip", "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f"))
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some(("llama-b12977-bin-ubuntu-vulkan-x64.tar.gz", "0c594d3959fc30b3bec61f7a6a488552bc78d97f3793ebd9e96400a4c168381a"))
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some(("llama-b12977-bin-macos-arm64.tar.gz", "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9"))
+} else {
+    None
+};
 
 /// Which behavior a request runs with.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
@@ -73,36 +82,62 @@ pub async fn install(progress: download::Progress<'_>) -> Result<()> {
     if installed() {
         return Ok(());
     }
-    if !cfg!(windows) {
-        bail!("this build installs the engine on Windows only so far; on macOS/Linux put llama-server in {}", engine_dir().display());
-    }
-    let url = format!("https://github.com/ggml-org/llama.cpp/releases/download/{ENGINE_BUILD}/{ENGINE_ZIP}");
-    let zip_path = paths::engines().join(ENGINE_ZIP);
-    download::fetch(&url, &zip_path, ENGINE_SHA256, progress).await?;
+    let (file, sha256) = ENGINE_FILE.context("There is no ready-made engine for this system. Start llama-server yourself and connect it under Settings, Another engine.")?;
+    let url = format!("https://github.com/ggml-org/llama.cpp/releases/download/{ENGINE_BUILD}/{file}");
+    let archive = paths::engines().join(file);
+    download::fetch(&url, &archive, sha256, progress).await?;
     let dir = engine_dir();
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let file = std::fs::File::open(&zip_path)?;
-        let mut archive = zip::ZipArchive::new(file)?;
-        std::fs::create_dir_all(&dir)?;
-        for i in 0..archive.len() {
-            let mut entry = archive.by_index(i)?;
-            let Some(rel) = entry.enclosed_name() else { continue }; // refuses paths that escape the folder
-            let out = dir.join(rel);
-            if entry.is_dir() {
-                std::fs::create_dir_all(&out)?;
-            } else {
-                if let Some(p) = out.parent() {
-                    std::fs::create_dir_all(p)?;
-                }
-                let mut f = std::fs::File::create(&out)?;
-                std::io::copy(&mut entry, &mut f)?;
-            }
+        // unpacked next to its final place and then renamed, so a cancelled install never looks complete
+        let part = dir.with_extension("part");
+        let _ = std::fs::remove_dir_all(&part);
+        std::fs::create_dir_all(&part)?;
+        if archive.extension().is_some_and(|e| e == "zip") {
+            unzip(&archive, &part)?;
+        } else {
+            // `unpack` refuses entries that would leave the folder
+            tar::Archive::new(flate2::read::GzDecoder::new(std::fs::File::open(&archive)?)).unpack(&part)?;
         }
-        std::fs::remove_file(&zip_path)?;
+        // the programs may be in a subfolder of the archive
+        let name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        let found = find_file(&part, name, 3).context("the engine archive has no llama-server")?;
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::rename(found.parent().unwrap(), &dir)?;
+        let _ = std::fs::remove_dir_all(&part);
+        std::fs::remove_file(&archive)?;
         Ok(())
     })
     .await??;
     Ok(())
+}
+
+fn unzip(archive: &Path, dir: &Path) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(archive)?)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let Some(rel) = entry.enclosed_name() else { continue }; // refuses paths that escape the folder
+        let out = dir.join(rel);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out)?;
+        } else {
+            if let Some(p) = out.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            std::io::copy(&mut entry, &mut std::fs::File::create(&out)?)?;
+        }
+    }
+    Ok(())
+}
+
+fn find_file(dir: &Path, name: &str, depth: u32) -> Option<PathBuf> {
+    let here = dir.join(name);
+    if here.is_file() {
+        return Some(here);
+    }
+    if depth == 0 {
+        return None;
+    }
+    std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.path().is_dir()).find_map(|e| find_file(&e.path(), name, depth - 1))
 }
 
 /// Where the model's weights live.
@@ -338,6 +373,8 @@ impl Engine {
         let log = std::fs::File::create(paths::logs().join("engine.log"))?;
         let started = Instant::now();
         let mut cmd = Command::new(server_exe());
+        // Linux and macOS find the engine's libraries beside it
+        cmd.env("LD_LIBRARY_PATH", engine_dir()).env("DYLD_LIBRARY_PATH", engine_dir());
         cmd.args(&args).current_dir(&home).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
         let child = hidden(&mut cmd).spawn().context("could not start the engine")?;
         let pid = child.id();

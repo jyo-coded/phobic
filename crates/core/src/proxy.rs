@@ -24,11 +24,18 @@ pub struct Proxy {
     pub port: u16,
     pub current: Current,
     task: tokio::task::JoinHandle<()>,
+    #[cfg(unix)]
+    sandbox_task: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.task.abort();
+        #[cfg(unix)]
+        {
+            self.sandbox_task.abort();
+            let _ = std::fs::remove_file(crate::sandbox::proxy_socket());
+        }
     }
 }
 
@@ -80,10 +87,43 @@ pub async fn start() -> Result<Proxy> {
             });
         }
     });
-    Ok(Proxy { port, current, task })
+    #[cfg(unix)]
+    let sandbox_task = {
+        let path = crate::sandbox::proxy_socket();
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        let _ = std::fs::remove_file(&path);
+        let listener = tokio::net::UnixListener::bind(&path)?;
+        let shared = current.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                };
+                let guard = shared.read().unwrap().clone();
+                tokio::spawn(async move {
+                    match guard {
+                        Some(g) => drop(handle(stream, g).await),
+                        None => refuse(&mut stream, "403 Forbidden", "no task is running").await,
+                    }
+                });
+            }
+        })
+    };
+    Ok(Proxy {
+        port,
+        current,
+        task,
+        #[cfg(unix)]
+        sandbox_task,
+    })
 }
 
-async fn read_head(stream: &mut TcpStream) -> Result<(String, Vec<u8>)> {
+/// A connection from a command: over TCP, or on Linux through the sandbox's socket file.
+trait Line: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Line for T {}
+
+async fn read_head(stream: &mut impl Line) -> Result<(String, Vec<u8>)> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     loop {
@@ -102,7 +142,7 @@ async fn read_head(stream: &mut TcpStream) -> Result<(String, Vec<u8>)> {
     }
 }
 
-async fn refuse(stream: &mut TcpStream, code: &str, why: &str) {
+async fn refuse(stream: &mut impl Line, code: &str, why: &str) {
     let body = format!("Blocked by the guard: {why}\n");
     let _ = stream
         .write_all(format!("HTTP/1.1 {code}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes())
@@ -130,7 +170,7 @@ fn split_host_port(authority: &str, default: u16) -> (String, u16) {
     }
 }
 
-async fn handle(mut client: TcpStream, guard: Arc<Guard>) -> Result<()> {
+async fn handle(mut client: impl Line, guard: Arc<Guard>) -> Result<()> {
     let (head, rest) = read_head(&mut client).await?;
     let first = head.lines().next().unwrap_or_default().to_string();
     let mut parts = first.split_whitespace();

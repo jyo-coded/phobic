@@ -56,6 +56,7 @@ export function Studio() {
                 <>
                   <p class="sub">{p().method}</p>
                   <Show when={pts().length > 1}><Map points={pts()} best={p().recommended} strong={p().strong} /></Show>
+                  <Show when={p().report?.notes}><p class="dim" style="margin-top: 12px; max-width: 70ch; line-height: 1.55">{p().report.notes}</p></Show>
                   <div style="display: flex; gap: 8px; margin-top: 14px"><button class="btn" onClick={build}><Icon name="rotate-ccw" small />Build again</button></div>
                   <Compare />
                 </>
@@ -98,7 +99,7 @@ function Map(p: { points: Point[]; best: number; strong: number }) {
   const top = () => Math.max(...p.points.map((x) => x.strength));
   const x = (s: number) => L + (s / top()) * (W - L - R);
   const y = (r: number) => T + (1 - Math.min(1, r)) * (H - T - B);
-  const all = () => (p.points[0].strength > 0 ? p.points : p.points);
+  const all = () => p.points;
   const maxDrift = () => Math.max(0.4, ...p.points.map((q) => Math.min(q.drift, 1)));
   const path = (f: (q: Point) => number) => all().map((q, i) => `${i ? "L" : "M"}${x(q.strength).toFixed(1)} ${f(q).toFixed(1)}`).join("");
   return (

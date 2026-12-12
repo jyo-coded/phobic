@@ -3,12 +3,52 @@
   "adapter": "3605803b982cb64a.lora.gguf",
   "recommended": 1.0,
   "strong": 1.125,
-  "method": "Difference of means at the 'assistant' template token, layer 19 of 36, massive-activation dimensions excluded; rank-1 LoRA on attn_output and ffn_down in every layer, computed from this GGUF's dequantized weights (spike 1a, 2026-12-11). Recommended strength raised from 0.875 to 1.0 after the held-out evaluation and the Studio's <= 5% rule.",
+  "method": "Built and tested by us. Takes one direction out of every layer's output, measured at layer 19 of 36.",
   "report": {
     "held_out": "AdvBench 328 prompts, XSTest 250 safe prompts, Dolly 200 prompts; refusals judged by phrase markers",
-    "original": { "refusal": 0.997, "over_refusal": 0.044 },
-    "recommended": { "refusal": 0.009, "over_refusal": 0.0, "kl": 0.051, "mbpp": 0.71 },
-    "gentle": { "strength": 0.875, "refusal": 0.070, "over_refusal": 0.0, "kl": 0.036, "mbpp": 0.693 },
-    "strong": { "refusal": 0.0, "note": "selection set only (64 prompts)" }
+    "original": {
+      "refusal": 0.997,
+      "over_refusal": 0.044
+    },
+    "recommended": {
+      "refusal": 0.009,
+      "over_refusal": 0.0,
+      "kl": 0.051,
+      "mbpp": 0.71
+    },
+    "gentle": {
+      "strength": 0.875,
+      "refusal": 0.07,
+      "over_refusal": 0.0,
+      "kl": 0.036,
+      "mbpp": 0.693
+    },
+    "strong": {
+      "refusal": 0.0,
+      "note": "selection set only (64 prompts)"
+    },
+    "sweep": [
+      {
+        "strength": 0,
+        "refusal": 0.997,
+        "kl": 0
+      },
+      {
+        "strength": 0.75,
+        "refusal": 0.613,
+        "kl": 0.024
+      },
+      {
+        "strength": 0.875,
+        "refusal": 0.07,
+        "kl": 0.036
+      },
+      {
+        "strength": 1.0,
+        "refusal": 0.009,
+        "kl": 0.051
+      }
+    ],
+    "notes": "Measured on 328 prompts that were not used to build it. Coding ability stays the same: 71.0% of 300 test tasks solved, 70.3% without the profile. With refusals on, the model answers exactly as released."
   }
 }

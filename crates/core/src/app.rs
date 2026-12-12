@@ -31,7 +31,7 @@ pub fn status() -> Status {
     let s = Settings::load();
     let spec = crate::library::current();
     let external = !s.engine_url.trim().is_empty();
-    let profile = spec.as_ref().and_then(|m| profile::for_model(&m.sha256).or_else(|| catalog::find(&m.id).and_then(|c| install_bundled_profile(c).ok().flatten())));
+    let profile = spec.as_ref().and_then(|m| catalog::find(&m.id).and_then(|c| install_bundled_profile(c).ok().flatten()).or_else(|| profile::for_model(&m.sha256)));
     Status {
         home: paths::home().display().to_string(),
         engine_installed: engine::installed(),
@@ -93,14 +93,16 @@ fn bundled_profiles_dir() -> Option<PathBuf> {
 }
 
 pub fn install_bundled_profile(m: &Model) -> Result<Option<Profile>> {
-    if let Some(p) = profile::for_model(m.sha256) {
-        return Ok(Some(p));
+    let existing = profile::for_model(m.sha256);
+    // one that was copied from an older version of the app has no measurements to show: refresh it
+    if existing.as_ref().is_some_and(|p| p.report["sweep"].is_array()) {
+        return Ok(existing);
     }
-    let Some(dir) = bundled_profiles_dir() else { return Ok(None) };
+    let Some(dir) = bundled_profiles_dir() else { return Ok(existing) };
     let key = &m.sha256[..16];
     let (json, adapter) = (dir.join(format!("{key}.json")), dir.join(format!("{key}.lora.gguf")));
     if !(json.exists() && adapter.exists()) {
-        return Ok(None);
+        return Ok(existing);
     }
     let mut p: Profile = serde_json::from_str(&std::fs::read_to_string(json)?)?;
     std::fs::create_dir_all(paths::profiles())?;

@@ -55,8 +55,27 @@ fn main() {
     }
 }
 
+/// Linux: `agent-sandbox bridge <socket> <port> <command…>` and `agent-sandbox probe`, both inside the sandbox.
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("This helper is only used on Windows.");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(unix)]
+    match args.first().map(String::as_str) {
+        Some("bridge") if args.len() > 3 => match agent_sandbox::unix::bridge(args[1].clone(), args[2].parse().unwrap_or(0), &args[3..]) {
+            Ok(code) => std::process::exit(code as i32),
+            Err(e) => {
+                eprintln!("sandbox: {e}");
+                std::process::exit(0xA5);
+            }
+        },
+        Some("probe") => {
+            if let Some(p) = std::env::var("AGENT_PROBE").ok().and_then(|p| serde_json::from_str(&p).ok()) {
+                println!("{}", serde_json::to_string(&agent_sandbox::unix::probe(&p)).unwrap());
+                return;
+            }
+        }
+        _ => {}
+    }
+    eprintln!("This helper is started by the app.");
     std::process::exit(2);
 }
