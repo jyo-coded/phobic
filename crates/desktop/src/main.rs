@@ -281,12 +281,12 @@ async fn build_profile(app: AppHandle, state: State<'_, AppState>) -> Res<agentc
     let st = app::status();
     let m = st.model.as_deref().and_then(catalog::find).ok_or("Set up a model first.")?;
     let hw = tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?;
-    let plan = app::plan(m, &hw, 0);
+    let plan = app::plan(app::Footprint::of(m), &hw, 0);
     let handle = app.clone();
     let sink: agentcore::studio::Sink = Arc::new(move |p| {
         let _ = handle.emit("studio", p);
     });
-    agentcore::studio::build(&agentcore::engine::model_path(m.file), m.sha256, plan.device, plan.full_gpu, sink).await.map_err(e)
+    agentcore::studio::build(&agentcore::engine::model_path(m.file), m.sha256, plan.device, plan.placement, sink).await.map_err(e)
 }
 
 #[tauri::command]

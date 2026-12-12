@@ -104,6 +104,21 @@ pub async fn install(progress: download::Progress<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Where the model's weights live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    /// Everything on the GPU
+    Gpu,
+    /// Mixture-of-experts models: shared weights on the GPU, and the experts of as many layers as fit; the other
+    /// experts in system RAM. (The engine also has a cache for busy experts; on the reference laptop it was slower
+    /// than this at the same GPU memory: 51 vs 62 tokens/s. See docs/benchmarks.md.)
+    Experts,
+    /// Whole layers are split between GPU and RAM
+    Split,
+    Cpu,
+}
+
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub model: PathBuf,
@@ -112,8 +127,7 @@ pub struct StartOptions {
     pub adapters: Vec<PathBuf>,
     /// Engine device, e.g. "Vulkan1"; None lets the engine choose
     pub device: Option<String>,
-    /// true: all layers on the GPU (the model fits); false: let `--fit` place layers and experts
-    pub full_gpu: bool,
+    pub placement: Placement,
     /// Context per slot, tokens
     pub context: u32,
     /// Cache slots. Sessions: 2 = one per mode, so switching keeps both warm; 1 when VRAM is too small.
@@ -214,10 +228,11 @@ impl Engine {
         if let Some(dev) = &opts.device {
             args.extend(["-dev".into(), dev.clone()]);
         }
-        if opts.full_gpu {
-            args.extend(["-ngl".into(), "99".into()]);
-        } else {
-            args.extend(["--fit".into(), "on".into(), "--fit-target".into(), "512".into()]);
+        match opts.placement {
+            Placement::Gpu => args.extend(["-ngl".into(), "99".into()]),
+            // the engine measures what fits and, for expert models, moves experts out first
+            Placement::Experts | Placement::Split => args.extend(["--fit".into(), "on".into(), "--fit-target".into(), "384".into()]),
+            Placement::Cpu => args.extend(["-ngl".into(), "0".into()]),
         }
         let mut rels = Vec::new();
         for adapter in &opts.adapters {
@@ -375,12 +390,13 @@ impl Engine {
             bail!("the engine returned {status}: {text}");
         }
         let mut result = ChatResult::default();
-        let mut buf = String::new();
+        let mut buf: Vec<u8> = Vec::new();
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            buf.push_str(&String::from_utf8_lossy(&chunk?));
-            while let Some(pos) = buf.find('\n') {
-                let line = buf[..pos].trim().to_string();
+            buf.extend_from_slice(&chunk?);
+            // whole lines only: a character may be split between two network chunks
+            while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+                let line = String::from_utf8_lossy(&buf[..pos]).trim().to_string();
                 buf.drain(..=pos);
                 let Some(data) = line.strip_prefix("data:") else { continue };
                 let data = data.trim();

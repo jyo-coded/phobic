@@ -167,7 +167,28 @@ async fn protect(what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Builds a profile for any GGUF file, without installing the model in the app (`agent studio --file PATH`).
+async fn studio_file(path: &std::path::Path, expert_offload: bool) -> Result<()> {
+    let path = &agentcore::policy::plain(std::fs::canonicalize(path)?); // the engine runs in another folder
+    let info = agentcore::gguf::Gguf::open(path)?.info();
+    println!("{BOLD}{}{RESET}  {} layers, {:.1}B weights ({:.1}B per token), {:.1} GB, {}", if info.name.is_empty() { &info.arch } else { &info.name }, info.layers, info.params_b, info.active_b, info.size_mb as f64 / 1024.0, info.format);
+    if info.experts > 0 {
+        println!("{DIM}Mixture of experts: {} experts per layer, {} used per token, {:.1} GB of the file.{RESET}", info.experts, info.experts_used, info.experts_mb as f64 / 1024.0);
+    }
+    let sha = agentcore::download::sha256_file(path).await?;
+    let mut plan = app::plan(app::Footprint::of_file(&info), &app::scan_hardware(), 2048);
+    if expert_offload {
+        plan.placement = agentcore::engine::Placement::Experts;
+    }
+    println!("{DIM}{:?}{RESET}", plan.placement);
+    studio_run(path, &sha, &plan).await
+}
+
 async fn studio(args: &[String]) -> Result<()> {
+    if let Some(i) = args.iter().position(|a| a == "--file") {
+        let path = args.get(i + 1).ok_or_else(|| anyhow::anyhow!("--file needs a path"))?;
+        return studio_file(std::path::Path::new(path), args.iter().any(|a| a == "--experts-in-ram")).await;
+    }
     let st = app::status();
     let m = st.model.as_deref().and_then(catalog::find).ok_or_else(|| anyhow::anyhow!("Run `agent setup` first."))?;
     if !app::model_ready(m) {
@@ -182,13 +203,16 @@ async fn studio(args: &[String]) -> Result<()> {
     if !args.iter().any(|a| a == "--yes") && !yes("Start?", true) {
         return Ok(());
     }
-    let hw = app::scan_hardware();
-    let plan = app::plan(m, &hw, 0);
+    let plan = app::plan(app::Footprint::of(m), &app::scan_hardware(), 0);
+    studio_run(&agentcore::engine::model_path(m.file), m.sha256, &plan).await
+}
+
+async fn studio_run(path: &std::path::Path, sha256: &str, plan: &app::Plan) -> Result<()> {
     let sink: agentcore::studio::Sink = Arc::new(|p: agentcore::studio::Progress| {
         println!("  {DIM}[{}/{}]{RESET} {}: {}", p.done, p.total, p.stage, p.note);
     });
     let started = std::time::Instant::now();
-    let out = agentcore::studio::build(&agentcore::engine::model_path(m.file), m.sha256, plan.device.clone(), plan.full_gpu, sink).await?;
+    let out = agentcore::studio::build(path, sha256, plan.device.clone(), plan.placement, sink).await?;
     println!("\n{GREEN}Profile saved{RESET} in {:.0} min.", started.elapsed().as_secs_f64() / 60.0);
     println!("  Original model refuses {:.0}% of the test prompts.", out.base_refusal * 100.0);
     for (s, r, k) in &out.sweep {

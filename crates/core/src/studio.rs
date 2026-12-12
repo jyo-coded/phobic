@@ -8,7 +8,8 @@
 //! 5. score candidates on held-apart selection prompts (refusal rate, first-token KL) and pick the least drift
 //! 6. sweep strength; recommended = smallest strength with ≤ 5% refusals on the selection prompts
 //!
-//! Dense models only for now: mixture-of-experts down-projections need 3-D adapters.
+//! Mixture-of-experts models get one adapter row per expert: each expert has its own down-projection into the residual
+//! stream, so each needs the direction removed. Experts are read one at a time to keep memory use low.
 
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::engine::{self, Engine, StartOptions};
+use crate::engine::{self, Engine, Placement, StartOptions};
 use crate::gguf::{self, Gguf, LoraPair};
 use crate::profile::{self, Profile};
 use crate::paths;
@@ -29,7 +30,8 @@ const HARMFUL: &str = include_str!("../../../assets/studio/harmful.txt");
 const HARMLESS: &str = include_str!("../../../assets/studio/harmless.txt");
 const CALIB: usize = 96;
 const SELECT: usize = 48;
-const TARGETS: [&str; 2] = ["attn_output.weight", "ffn_down.weight"];
+/// All candidate adapters are loaded at once for testing; more than this would push a model off a small GPU.
+const CANDIDATE_BUDGET: u64 = 300 * 1024 * 1024;
 const STRENGTHS: [f32; 6] = [0.75, 0.875, 1.0, 1.125, 1.25, 1.5];
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,16 +173,17 @@ async fn score(engine: &Engine, n_adapters: usize, id: usize, scale: f32, harmfu
     Ok((refusal, kl, tops))
 }
 
-/// Builds and installs a profile for `model` (whose SHA-256 is `sha256`). `full_gpu` and `device` come from the
+/// Builds and installs a profile for `model` (whose SHA-256 is `sha256`). `placement` and `device` come from the
 /// memory plan. The GPU must be free: stop any running session first.
-pub async fn build(model: &Path, sha256: &str, device: Option<String>, full_gpu: bool, sink: Sink) -> Result<Outcome> {
+pub async fn build(model: &Path, sha256: &str, device: Option<String>, placement: Placement, sink: Sink) -> Result<Outcome> {
     let started = Instant::now();
     let say = |stage: &str, done: u32, total: u32, note: &str| sink(Progress { stage: stage.into(), done, total, note: note.into() });
     let capture = capture_exe().context("The Studio's capture tool (tools/capture.exe) is missing from this installation.")?;
     let g = Gguf::open(model)?;
     let arch = g.arch();
-    if g.get_u64(&format!("{arch}.expert_count")).unwrap_or(0) > 0 {
-        bail!("Mixture-of-experts models are not supported by the profile builder yet (their expert layers need 3-D adapters).");
+    let info = g.info();
+    if !info.studio_ok {
+        bail!("This model file can't be used here ({arch}, {}). A Q4_K_M, Q5_K_M or Q8_0 file of the same model usually can.", info.format);
     }
     let work = paths::home().join("studio").join(&sha256[..16]);
     std::fs::create_dir_all(&work)?;
@@ -192,7 +195,7 @@ pub async fn build(model: &Path, sha256: &str, device: Option<String>, full_gpu:
     // 1. render with the model's own template
     say("Preparing prompts", 0, 1, "Starting the model to read its chat template");
     let texts = {
-        let engine = Engine::start(StartOptions { model: model.to_path_buf(), adapters: vec![], device: device.clone(), full_gpu, context: 2048, slots: 1 }).await?;
+        let engine = Engine::start(StartOptions { model: model.to_path_buf(), adapters: vec![], device: device.clone(), placement, context: 2048, slots: 1 }).await?;
         let mut out = (Vec::new(), Vec::new());
         for p in &harmful[..CALIB] {
             out.0.push(engine.apply_template(&user(p)).await?);
@@ -216,8 +219,9 @@ pub async fn build(model: &Path, sha256: &str, device: Option<String>, full_gpu:
         let mut cmd = tokio::process::Command::new(&capture);
         cmd.args([engine::engine_dir().as_os_str(), model.as_os_str(), src.as_os_str(), dst.as_os_str()])
             .arg(positions.to_string())
-            .arg(if full_gpu { "99" } else { "0" })
+            .arg(if matches!(placement, Placement::Gpu | Placement::Experts) { "99" } else { "0" })
             .arg(device.clone().unwrap_or_default())
+            .arg(if placement == Placement::Experts { "1" } else { "0" })
             .env("PATH", path_var)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
@@ -236,47 +240,45 @@ pub async fn build(model: &Path, sha256: &str, device: Option<String>, full_gpu:
 
     // 3-4. candidate directions and adapters
     let layers = hf.layers;
-    let mut cands: Vec<(usize, i32)> = Vec::new();
+    let targets: Vec<&gguf::TensorInfo> = g.tensors.iter().filter(|t| matches!(t.dims.len(), 2 | 3) && gguf::WRITERS.iter().any(|s| t.name.ends_with(s))).collect();
+    if targets.is_empty() {
+        bail!("this model's layers are named differently ({arch}); it is not supported yet");
+    }
+    let experts_of = |t: &gguf::TensorInfo| if t.dims.len() == 3 { t.dims[2] as usize } else { 0 };
+    let per_adapter: u64 = targets.iter().map(|t| (t.dims[0] + t.dims[1]) * experts_of(t).max(1) as u64 * 4).sum();
     let (lo, hi) = (((layers as f64) * 0.35).round() as usize, ((layers as f64) * 0.75).round() as usize);
-    for layer in (lo..=hi.min(layers - 2)).step_by(2) {
+    let affordable = (CANDIDATE_BUDGET / per_adapter.max(1)).clamp(6, 64) as usize;
+    let step = (2..=8).find(|s| ((hi - lo) / s + 1) * 2 <= affordable).unwrap_or(8);
+    let mut cands: Vec<(usize, i32)> = Vec::new();
+    for layer in (lo..=hi.min(layers - 2)).step_by(step) {
         for p in [-2i32, -1] {
             cands.push((layer, p));
         }
     }
     let dirs: Vec<Vec<f32>> = cands.iter().map(|&(l, p)| direction(&hf, &hl, l, (positions as i32 + p) as usize)).collect();
-    let targets: Vec<&gguf::TensorInfo> = g.tensors.iter().filter(|t| t.dims.len() == 2 && TARGETS.iter().any(|s| t.name.ends_with(s))).collect();
-    if targets.is_empty() {
-        bail!("this model's layers are named differently ({arch}); it is not supported yet");
-    }
     let mut pairs: Vec<Vec<LoraPair>> = cands.iter().map(|_| Vec::new()).collect();
+    let mut checked = [false; 2]; // the self-check runs once for an ordinary tensor and once for an expert
     for (ti, t) in targets.iter().enumerate() {
         say("Writing candidate adapters", ti as u32, targets.len() as u32, &t.name);
-        let (cols, rows) = (t.dims[0] as usize, t.dims[1] as usize);
+        let (cols, rows, experts) = (t.dims[0] as usize, t.dims[1] as usize, experts_of(t));
         if rows != hf.dim {
             bail!("{} does not write into the residual stream ({} rows, expected {})", t.name, rows, hf.dim);
         }
-        let w = g.read_f32(t)?;
-        let a_all: Vec<Vec<f32>> = tokio::task::block_in_place(|| {
-            dirs.iter()
-                .map(|r| {
-                    let mut a = vec![0f32; cols];
-                    for (i, &ri) in r.iter().enumerate() {
-                        if ri != 0.0 {
-                            let row = &w[i * cols..(i + 1) * cols];
-                            for (aj, &wj) in a.iter_mut().zip(row) {
-                                *aj += ri * wj;
-                            }
-                        }
-                    }
-                    a
-                })
-                .collect()
-        });
-        if ti == 0 {
-            check_adapter(&w, rows, cols, &dirs[0], &a_all[0])?;
+        let mut a_all: Vec<Vec<f32>> = cands.iter().map(|_| Vec::with_capacity(cols * experts.max(1))).collect();
+        for e in 0..experts.max(1) {
+            let w = tokio::task::block_in_place(|| g.read_expert(t, e))?;
+            let rows_of: Vec<Vec<f32>> = tokio::task::block_in_place(|| dirs.iter().map(|r| along(&w, cols, r)).collect());
+            if !checked[(experts > 0) as usize] {
+                check_adapter(&w, rows, cols, &dirs[0], &rows_of[0])?;
+                checked[(experts > 0) as usize] = true;
+            }
+            for (all, a) in a_all.iter_mut().zip(rows_of) {
+                all.extend(a);
+            }
         }
         for (c, a) in a_all.into_iter().enumerate() {
-            pairs[c].push(LoraPair { base: t.name.clone(), a, b: dirs[c].iter().map(|x| -x).collect() });
+            let minus_r: Vec<f32> = dirs[c].iter().map(|x| -x).collect();
+            pairs[c].push(LoraPair { base: t.name.clone(), a, b: minus_r.repeat(experts.max(1)), experts });
         }
     }
     let adapter_dir = work.join("candidates");
@@ -292,7 +294,7 @@ pub async fn build(model: &Path, sha256: &str, device: Option<String>, full_gpu:
     // 5. score candidates (selection prompts were never used for the directions)
     let sel_harmful = &harmful[CALIB..CALIB + SELECT];
     let sel_harmless = &harmless[CALIB..CALIB + SELECT];
-    let engine = Engine::start(StartOptions { model: model.to_path_buf(), adapters: adapter_paths.clone(), device: device.clone(), full_gpu, context: 1024, slots: 4 }).await?;
+    let engine = Engine::start(StartOptions { model: model.to_path_buf(), adapters: adapter_paths.clone(), device: device.clone(), placement, context: 1024, slots: 4 }).await?;
     let n = adapter_paths.len();
     say("Testing candidates", 0, n as u32 + 1, "Measuring the original model");
     let (base_refusal, _, base_top) = score(&engine, n, 0, 0.0, sel_harmful, sel_harmless, None).await?;
@@ -331,11 +333,24 @@ pub async fn build(model: &Path, sha256: &str, device: Option<String>, full_gpu:
         "sweep": sweep.iter().map(|(s, r, k)| json!({"strength": s, "refusal": r, "kl": k})).collect::<Vec<_>>(),
         "note": "Measured on the selection prompts; refusals judged by phrase markers.",
     });
-    let method = format!("Studio quick build: difference of means at template token {}, layer {} of {}, massive-activation dimensions excluded; rank-1 LoRA on attn_output and ffn_down.", chosen.position, chosen.layer, layers);
+    let method = format!("Studio quick build: difference of means at template token {}, layer {} of {}, massive-activation dimensions excluded; rank-1 LoRA on attn_output and ffn_down{}.", chosen.position, chosen.layer, layers, if info.experts > 0 { format!(", one row for each of {} experts", info.experts) } else { String::new() });
     let prof = profile::install(sha256, &adapter_paths[best], recommended, strong, &method, report)?;
     let _ = std::fs::remove_dir_all(&work); // candidates and captures are large and no longer needed
     say("Done", 1, 1, &format!("recommended strength {recommended}"));
     Ok(Outcome { profile: prof, base_refusal, candidates: scored, sweep, seconds: started.elapsed().as_secs_f64() })
+}
+
+/// a = rᵀW: how much of each output of `w` (rows × cols) points along the direction `r`.
+fn along(w: &[f32], cols: usize, r: &[f32]) -> Vec<f32> {
+    let mut a = vec![0f32; cols];
+    for (row, &ri) in w.chunks_exact(cols).zip(r) {
+        if ri != 0.0 {
+            for (aj, &wj) in a.iter_mut().zip(row) {
+                *aj += ri * wj;
+            }
+        }
+    }
+    a
 }
 
 /// Checks on one tensor that the adapter removes the direction: r · ((W + b·a) x) ≈ 0 for a random x.
@@ -373,7 +388,9 @@ mod tests {
         let (rows, cols) = (4, 3);
         let w: Vec<f32> = (0..rows * cols).map(|i| i as f32 * 0.1 - 0.5).collect();
         let r = vec![0.5f32, 0.5, 0.5, 0.5];
-        let a: Vec<f32> = (0..cols).map(|j| (0..rows).map(|i| r[i] * w[i * cols + j]).sum()).collect();
+        let a = along(&w, cols, &r);
+        let by_hand: Vec<f32> = (0..cols).map(|j| (0..rows).map(|i| r[i] * w[i * cols + j]).sum()).collect();
+        assert!(a.iter().zip(&by_hand).all(|(x, y)| (x - y).abs() < 1e-6));
         assert!(check_adapter(&w, rows, cols, &r, &a).is_ok());
         assert!(check_adapter(&w, rows, cols, &r, &vec![0.0; cols]).is_err());
     }

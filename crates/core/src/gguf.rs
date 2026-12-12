@@ -2,7 +2,7 @@
 //! downloadable models, and write rank-1 LoRA adapter files that llama.cpp loads.
 //!
 //! Dequantization follows ggml's reference code (ggml-quants.c) for F32, F16, BF16, Q8_0, Q4_0, Q4_1, Q5_0, Q5_1,
-//! Q2_K, Q3_K, Q4_K, Q5_K and Q6_K. The i-quants (IQ*) are not supported: the Studio asks for a K-quant file.
+//! Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS and MXFP4 (gpt-oss). The i-quants below 4 bits are not supported.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -144,20 +144,110 @@ impl Gguf {
 
     /// Dequantized tensor as row-major f32, `rows = dims[1..].product()`, `cols = dims[0]`.
     pub fn read_f32(&self, t: &TensorInfo) -> Result<Vec<f32>> {
-        let n = t.elements() as usize;
-        let bytes = byte_size(t.kind, n).with_context(|| format!("{}: weight type {} is not supported (use a K-quant or Q8_0 file)", t.name, type_name(t.kind)))?;
+        self.read_slice(t, 0, t.elements() as usize)
+    }
+
+    /// One expert's matrix of a 3-D tensor (or the whole tensor when it has only two dimensions). Reading experts one
+    /// by one keeps memory use small: all experts of one layer together can take gigabytes as f32.
+    pub fn read_expert(&self, t: &TensorInfo, expert: usize) -> Result<Vec<f32>> {
+        let n = (t.dims[0] * t.dims[1]) as usize;
+        self.read_slice(t, expert * n, n)
+    }
+
+    fn read_slice(&self, t: &TensorInfo, start: usize, n: usize) -> Result<Vec<f32>> {
+        let unsupported = || format!("{}: weight type {} is not supported (use a K-quant or Q8_0 file)", t.name, type_name(t.kind));
+        let (skip, bytes) = (byte_size(t.kind, start).with_context(unsupported)?, byte_size(t.kind, n).with_context(unsupported)?);
         let mut f = File::open(&self.path)?;
-        f.seek(SeekFrom::Start(t.offset))?;
+        f.seek(SeekFrom::Start(t.offset + skip as u64))?;
         let mut raw = vec![0u8; bytes];
         f.read_exact(&mut raw)?;
         dequantize(t.kind, &raw, n)
     }
 }
 
+/// What the app needs to know about a model file to place it in memory and describe it. Read from the header only.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Info {
+    pub arch: String,
+    pub name: String,
+    pub layers: u32,
+    pub embedding: u32,
+    /// Weights, billions
+    pub params_b: f32,
+    /// Weights used per token, billions (smaller for mixture-of-experts models)
+    pub active_b: f32,
+    pub size_mb: u64,
+    /// Part of the file that holds expert weights (0 for dense models); these can stay in system RAM
+    pub experts_mb: u64,
+    pub experts: u32,
+    pub experts_used: u32,
+    /// Longest context the model was trained for
+    pub context_max: u32,
+    /// Conversation memory per token with 8-bit keys and values, KB. An upper bound: models with sliding-window or
+    /// linear attention need less.
+    pub kv_kb: u32,
+    /// Most common weight format, e.g. "Q4_K"
+    pub format: String,
+    pub has_chat_template: bool,
+    /// The Studio can read every weight it needs
+    pub studio_ok: bool,
+}
+
+/// Tensors that write into the residual stream, the ones a refusal adapter changes.
+pub const WRITERS: [&str; 4] = ["attn_output.weight", "ffn_down.weight", "ffn_down_exps.weight", "ffn_down_shexp.weight"];
+
+impl Gguf {
+    pub fn info(&self) -> Info {
+        let arch = self.arch();
+        let n = |k: &str| self.get_u64(&format!("{arch}.{k}")).unwrap_or(0);
+        let per_layer = |k: &str| match self.meta.get(&format!("{arch}.{k}")) {
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_u64).max().unwrap_or(0), // differs per layer: take the largest
+            Some(v) => v.as_u64().unwrap_or(0),
+            None => 0,
+        };
+        let (layers, embedding, heads) = (n("block_count"), n("embedding_length"), per_layer("attention.head_count"));
+        let heads_kv = per_layer("attention.head_count_kv").max(if self.meta.contains_key(&format!("{arch}.attention.head_count_kv")) { 0 } else { heads });
+        let head_dim = |k: &str| Some(n(k)).filter(|v| *v > 0).unwrap_or(if heads > 0 { embedding / heads } else { 0 });
+        let bytes = |t: &TensorInfo| byte_size(t.kind, t.elements() as usize).unwrap_or(t.elements() as usize / 2) as u64;
+        let is_expert = |t: &TensorInfo| t.name.contains("_exps.");
+        let total: u64 = self.tensors.iter().map(TensorInfo::elements).sum();
+        let expert_weights: u64 = self.tensors.iter().filter(|t| is_expert(t)).map(TensorInfo::elements).sum();
+        let (experts, used) = (n("expert_count"), n("expert_used_count"));
+        let active = total - expert_weights + if experts > 0 { expert_weights * used / experts } else { 0 };
+        let mut kinds: HashMap<u32, u64> = HashMap::new();
+        for t in self.tensors.iter().filter(|t| t.dims.len() > 1) {
+            *kinds.entry(t.kind).or_default() += t.elements();
+        }
+        // 8-bit keys and values: 34 bytes per 32 numbers
+        let kv_bytes = layers * heads_kv * (head_dim("attention.key_length") + head_dim("attention.value_length")) * 34 / 32;
+        Info {
+            name: self.meta.get("general.name").and_then(Value::as_str).unwrap_or_default().to_string(),
+            layers: layers as u32,
+            embedding: embedding as u32,
+            params_b: total as f32 / 1e9,
+            active_b: active as f32 / 1e9,
+            size_mb: self.tensors.iter().map(bytes).sum::<u64>() / 1_048_576,
+            experts_mb: self.tensors.iter().filter(|t| is_expert(t)).map(bytes).sum::<u64>() / 1_048_576,
+            experts: experts as u32,
+            experts_used: used as u32,
+            context_max: n("context_length") as u32,
+            kv_kb: kv_bytes.div_ceil(1024) as u32,
+            format: kinds.into_iter().max_by_key(|(_, n)| *n).map(|(k, _)| type_name(k)).unwrap_or("").to_string(),
+            has_chat_template: self.meta.contains_key("tokenizer.chat_template"),
+            studio_ok: {
+                let mut writers = self.tensors.iter().filter(|t| WRITERS.iter().any(|w| t.name.ends_with(w))).peekable();
+                writers.peek().is_some() && writers.all(|t| block(t.kind).is_some())
+            },
+            arch,
+        }
+    }
+}
+
 pub fn type_name(kind: u32) -> &'static str {
     match kind {
         0 => "F32", 1 => "F16", 2 => "Q4_0", 3 => "Q4_1", 6 => "Q5_0", 7 => "Q5_1", 8 => "Q8_0", 10 => "Q2_K",
-        11 => "Q3_K", 12 => "Q4_K", 13 => "Q5_K", 14 => "Q6_K", 30 => "BF16", _ => "an i-quant or other type",
+        11 => "Q3_K", 12 => "Q4_K", 13 => "Q5_K", 14 => "Q6_K", 20 => "IQ4_NL", 23 => "IQ4_XS", 30 => "BF16",
+        39 => "MXFP4", _ => "an i-quant below 4 bits or another type",
     }
 }
 
@@ -167,6 +257,7 @@ fn block(kind: u32) -> Option<(usize, usize)> {
         0 => (1, 4), 1 => (1, 2), 30 => (1, 2),
         2 => (32, 18), 3 => (32, 20), 6 => (32, 22), 7 => (32, 24), 8 => (32, 34),
         10 => (256, 84), 11 => (256, 110), 12 => (256, 144), 13 => (256, 176), 14 => (256, 210),
+        20 => (32, 18), 23 => (256, 136), 39 => (32, 17),
         _ => return None,
     })
 }
@@ -209,6 +300,10 @@ fn scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
         ((q[j + 4] & 0xF) | ((q[j - 4] >> 6) << 4), (q[j + 4] >> 4) | ((q[j] >> 6) << 4))
     }
 }
+
+/// The 16 values a 4-bit code stands for in the IQ4 formats, and in MXFP4 (a 4-bit float).
+const IQ4: [i8; 16] = [-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113];
+const MXFP4: [i8; 16] = [0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12];
 
 pub fn dequantize(kind: u32, raw: &[u8], n: usize) -> Result<Vec<f32>> {
     let (be, bb) = block(kind).context("unsupported weight type")?;
@@ -344,17 +439,49 @@ pub fn dequantize(kind: u32, raw: &[u8], n: usize) -> Result<Vec<f32>> {
                 }
                 y.extend_from_slice(&out);
             }
+            20 | 39 => {
+                let (d, table, qs) = if kind == 20 {
+                    (f16(&blk[0..2]), &IQ4, &blk[2..18])
+                } else {
+                    // a shared exponent: the block's scale is half of 2^(e-127)
+                    let e = blk[0];
+                    (f32::from_bits(if e < 2 { 0x0020_0000 << e } else { (e as u32 - 1) << 23 }), &MXFP4, &blk[1..17])
+                };
+                y.extend(qs.iter().map(|&q| d * table[(q & 0xF) as usize] as f32));
+                y.extend(qs.iter().map(|&q| d * table[(q >> 4) as usize] as f32));
+            }
+            23 => {
+                let d = f16(&blk[0..2]);
+                let high = u16::from_le_bytes([blk[2], blk[3]]);
+                let (low, mut qs) = (&blk[4..8], &blk[8..136]);
+                for ib in 0..8 {
+                    let ls = ((low[ib / 2] >> (4 * (ib % 2))) & 0xF) as i32 | ((((high >> (2 * ib)) & 3) as i32) << 4);
+                    let dl = d * (ls - 32) as f32;
+                    y.extend(qs[..16].iter().map(|&q| dl * IQ4[(q & 0xF) as usize] as f32));
+                    y.extend(qs[..16].iter().map(|&q| dl * IQ4[(q >> 4) as usize] as f32));
+                    qs = &qs[16..];
+                }
+            }
             _ => bail!("unsupported weight type"),
         }
     }
     Ok(y)
 }
 
-/// One LoRA pair for a base tensor: `a` is [rank=1 × cols], `b` is [rows × rank=1] (both row-major f32).
+/// One LoRA pair for a base tensor: `a` is [rank=1 × cols], `b` is [rows × rank=1] (both row-major f32). For the
+/// expert tensors of a mixture-of-experts model both hold one such vector per expert, one after the other.
 pub struct LoraPair {
     pub base: String,
     pub a: Vec<f32>,
     pub b: Vec<f32>,
+    /// 0 for an ordinary weight matrix
+    pub experts: usize,
+}
+
+impl LoraPair {
+    pub fn bytes(&self) -> u64 {
+        (self.a.len() + self.b.len()) as u64 * 4
+    }
 }
 
 fn w_str(w: &mut impl Write, s: &str) -> std::io::Result<()> {
@@ -368,9 +495,11 @@ pub fn write_lora(path: &Path, arch: &str, pairs: &[LoraPair]) -> Result<()> {
     let mut w = BufWriter::new(File::create(path)?);
     let mut tensors: Vec<(String, Vec<u64>, &[f32])> = Vec::new();
     for p in pairs {
-        // ggml dims: lora_a [cols, 1], lora_b [1, rows]
-        tensors.push((format!("{}.lora_a", p.base), vec![p.a.len() as u64, 1], &p.a));
-        tensors.push((format!("{}.lora_b", p.base), vec![1, p.b.len() as u64], &p.b));
+        // ggml dims: lora_a [cols, 1], lora_b [1, rows]; for experts a third dimension counts them
+        let n = p.experts.max(1) as u64;
+        let dims = |x: u64, y: u64| if p.experts > 0 { vec![x, y, n] } else { vec![x, y] };
+        tensors.push((format!("{}.lora_a", p.base), dims(p.a.len() as u64 / n, 1), &p.a));
+        tensors.push((format!("{}.lora_b", p.base), dims(1, p.b.len() as u64 / n), &p.b));
     }
     w.write_all(b"GGUF")?;
     w.write_all(&3u32.to_le_bytes())?;
@@ -431,16 +560,37 @@ mod tests {
     }
 
     #[test]
+    fn four_bit_float_and_lookup_blocks() {
+        // MXFP4: exponent 128 → scale 1; codes 1 (=1) and 15 (=-12)
+        let mut blk = vec![128u8];
+        blk.extend([0xF1u8; 16]);
+        let y = dequantize(39, &blk, 32).unwrap();
+        assert_eq!((y[0], y[16]), (1.0, -12.0));
+        // IQ4_XS: d = 1, every group scale 33 → factor 1; codes 0 (=-127) and 15 (=113)
+        let mut blk = 0x3c00u16.to_le_bytes().to_vec();
+        blk.extend(0xAAAAu16.to_le_bytes()); // high bits: 2 for every group → 32
+        blk.extend([0x11u8; 4]); // low bits: 1
+        blk.extend([0xF0u8; 128]);
+        let y = dequantize(23, &blk, 256).unwrap();
+        assert_eq!((y[0], y[16], y[255]), (-127.0, 113.0, 113.0));
+    }
+
+    #[test]
     fn lora_roundtrip() {
         let dir = std::env::temp_dir().join(format!("gguf-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.gguf");
-        let pairs = vec![LoraPair { base: "blk.0.ffn_down.weight".into(), a: vec![1.0, 2.0, 3.0], b: vec![-0.5, 0.5] }];
+        let pairs = vec![
+            LoraPair { base: "blk.0.ffn_down.weight".into(), a: vec![1.0, 2.0, 3.0], b: vec![-0.5, 0.5], experts: 0 },
+            LoraPair { base: "blk.0.ffn_down_exps.weight".into(), a: vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], b: vec![-0.5, 0.5, -0.5, 0.5], experts: 2 },
+        ];
         write_lora(&p, "qwen3", &pairs).unwrap();
         let g = Gguf::open(&p).unwrap();
         assert_eq!(g.meta["general.type"].as_str(), Some("adapter"));
-        assert_eq!(g.tensors.len(), 2);
+        assert_eq!(g.tensors.len(), 4);
         assert_eq!(g.tensors[0].dims, vec![3, 1]);
+        assert_eq!((g.tensors[2].dims.clone(), g.tensors[3].dims.clone()), (vec![3, 1, 2], vec![1, 2, 2]));
+        assert_eq!(g.read_expert(&g.tensors[2], 1).unwrap(), vec![4.0, 5.0, 6.0]);
         assert_eq!(g.read_f32(&g.tensors[0]).unwrap(), vec![1.0, 2.0, 3.0]);
         assert_eq!(g.read_f32(&g.tensors[1]).unwrap(), vec![-0.5, 0.5]);
         std::fs::remove_dir_all(dir).ok();

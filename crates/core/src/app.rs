@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use crate::catalog::{self, Model};
-use crate::engine::{self, Engine, StartOptions};
+use crate::engine::{self, Engine, Placement, StartOptions};
 use crate::guard::{Approver, Guard};
 use crate::hw::{self, Hardware};
 use crate::policy::Policy;
@@ -116,38 +116,77 @@ pub fn install_bundled_profile(m: &Model) -> Result<Option<Profile>> {
 #[derive(Debug, Clone, Serialize)]
 pub struct Plan {
     pub device: Option<String>,
-    pub full_gpu: bool,
+    pub placement: Placement,
     pub context: u32,
     pub slots: u32,
     pub note: String,
 }
 
-/// Chooses context size, cache slots and placement from the model and the GPU's free memory.
-pub fn plan(m: &Model, hw: &Hardware, context_override: u32) -> Plan {
+/// What the memory plan needs to know about a model.
+#[derive(Debug, Clone, Copy)]
+pub struct Footprint {
+    pub size_mb: u64,
+    /// Expert weights, which may stay in system RAM (0 for dense models)
+    pub experts_mb: u64,
+    /// Conversation memory per token, KB
+    pub kv_kb: u32,
+}
+
+impl Footprint {
+    pub fn of(m: &Model) -> Footprint {
+        let experts_mb = if m.moe { crate::gguf::Gguf::open(&engine::model_path(m.file)).map(|g| g.info().experts_mb).unwrap_or(m.size_mb * 9 / 10) } else { 0 };
+        Footprint { size_mb: m.size_mb, experts_mb, kv_kb: m.kv_kb }
+    }
+    pub fn of_file(info: &crate::gguf::Info) -> Footprint {
+        Footprint { size_mb: info.size_mb, experts_mb: info.experts_mb, kv_kb: info.kv_kb }
+    }
+}
+
+/// Chooses context size, cache slots and placement from the model and the memory that is free.
+pub fn plan(m: Footprint, hw: &Hardware, context_override: u32) -> Plan {
+    let experts_mb = m.experts_mb;
     let gpu = hw.best_gpu();
     let free = gpu.map(|g| g.free_mb).unwrap_or(0);
     let device = gpu.map(|g| g.device.clone()).filter(|d| !d.is_empty());
     let kv_mb = |tokens: u32| (tokens as u64 * m.kv_kb as u64) / 1024;
-    let base = m.size_mb + catalog::COMPUTE_MB; // weights + compute buffers
-    let options: &[(u32, u32)] = if context_override > 0 { &[] } else { &[(2, 16384), (2, 12288), (2, 8192), (1, 16384), (1, 12288), (1, 8192), (1, 6144)] };
     const MARGIN_MB: u64 = 150; // headroom so a small allocation elsewhere can't make the load fail
-    for &(slots, ctx) in options {
+    let sizes = |list: &'static [(u32, u32)]| -> Vec<(u32, u32)> { if context_override > 0 { vec![(2, context_override), (1, context_override)] } else { list.to_vec() } };
+
+    let base = m.size_mb + catalog::COMPUTE_MB; // weights + compute buffers
+    for (slots, ctx) in sizes(&[(2, 16384), (2, 12288), (2, 8192), (1, 16384), (1, 12288), (1, 8192), (1, 6144)]) {
         if free > 0 && base + kv_mb(ctx * slots) + MARGIN_MB <= free {
             let note = if slots == 2 {
                 "Everything on the GPU, with a separate cache per mode: switching modes keeps both warm.".to_string()
             } else {
                 "Everything on the GPU. One cache: switching modes mid-conversation re-reads the conversation once.".to_string()
             };
-            return Plan { device, full_gpu: true, context: ctx, slots, note };
+            return Plan { device, placement: Placement::Gpu, context: ctx, slots, note };
+        }
+    }
+    // Mixture of experts: only the shared weights have to be on the GPU. The engine fills what is left with experts.
+    if experts_mb > 0 {
+        const MOE_COMPUTE_MB: u64 = 400; // experts are uploaded in batches while reading a prompt
+        let shared = m.size_mb.saturating_sub(experts_mb) + MOE_COMPUTE_MB;
+        // Experts on the GPU speed up every reply, so room for some comes before a context beyond what is comfortable.
+        let wanted = (experts_mb / 5).min(1024);
+        let options = sizes(&[(2, 32768), (2, 16384), (1, 16384), (1, 8192)]);
+        let left = |(slots, ctx): (u32, u32)| free.checked_sub(shared + kv_mb(ctx * slots) + MARGIN_MB);
+        let choice = options.iter().find(|o| left(**o).is_some_and(|l| l >= wanted)).or_else(|| options.iter().rev().find(|o| left(**o).is_some()));
+        if let Some(&(slots, ctx)) = choice {
+            let on_gpu = left((slots, ctx)).unwrap_or(0).min(experts_mb);
+            let note = if experts_mb - on_gpu > hw.ram_free_mb {
+                "Part of the model stays in system RAM, and it doesn't all fit in the RAM that is free now: expect slow replies.".to_string()
+            } else {
+                format!("About {}% of the model's experts run on the GPU, the rest from system RAM. Slower than a model that fits on the GPU.", on_gpu * 100 / experts_mb)
+            };
+            return Plan { device, placement: Placement::Experts, context: ctx, slots, note };
         }
     }
     let context = if context_override > 0 { context_override } else { 8192 };
-    let note = if free == 0 {
-        "No usable GPU found: running on the CPU.".to_string()
-    } else {
-        "Part of the model runs from system RAM (the engine places it automatically); expect slower replies.".to_string()
-    };
-    Plan { device, full_gpu: false, context, slots: 1, note }
+    if free == 0 {
+        return Plan { device, placement: Placement::Cpu, context, slots: 1, note: "No usable GPU found: running on the CPU.".into() };
+    }
+    Plan { device, placement: Placement::Split, context, slots: 1, note: "Part of the model runs from system RAM (the engine places it automatically); expect slower replies.".into() }
 }
 
 /// A running engine with its guard and egress proxy.
@@ -171,13 +210,13 @@ pub async fn start_session(approver: Option<Approver>, workspace: PathBuf) -> Re
     }
     let settings = Settings::load();
     let hw = scan_hardware();
-    let plan = plan(m, &hw, settings.context);
+    let plan = plan(Footprint::of(m), &hw, settings.context);
     let prof = profile::for_model(m.sha256).or_else(|| install_bundled_profile(m).ok().flatten());
     let engine = Engine::start(StartOptions {
         model: engine::model_path(m.file),
         adapters: prof.iter().map(|p| p.adapter_path()).collect(),
         device: plan.device.clone(),
-        full_gpu: plan.full_gpu,
+        placement: plan.placement,
         context: plan.context,
         slots: plan.slots,
     })
@@ -206,12 +245,16 @@ mod tests {
         let m = catalog::find("qwen3-4b-2507").unwrap();
         let hw = Hardware { os: String::new(), cpu: String::new(), threads: 16, ram_mb: 15600, ram_free_mb: 8000, disk_free_mb: 10000,
             gpus: vec![Gpu { device: "Vulkan1".into(), name: "RTX 3050".into(), vram_mb: 3962, free_mb: 3359, integrated: false }] };
-        let p = plan(m, &hw, 0);
+        let p = plan(Footprint::of(m), &hw, 0);
         assert_eq!(p.device.as_deref(), Some("Vulkan1"));
         // measured: 8k context, one slot, fully on an RTX 3050 4 GB (3,094 MiB used)
-        assert!(p.full_gpu && p.slots == 1 && p.context == 8192, "a 4 GB card holds the 4B model with one 8k cache: {p:?}");
+        assert!(p.placement == Placement::Gpu && p.slots == 1 && p.context == 8192, "a 4 GB card holds the 4B model with one 8k cache: {p:?}");
+        // a 12 GB mixture-of-experts model on the same card: shared weights on the GPU, experts in RAM
+        let moe = catalog::find("gpt-oss-20b").unwrap();
+        let p = plan(Footprint { experts_mb: 10_500, ..Footprint::of(moe) }, &hw, 0);
+        assert!(p.placement == Placement::Experts && p.context >= 16384 && p.note.contains("expect slow replies"), "{p:?}");
         let big = Hardware { gpus: vec![Gpu { device: "CUDA0".into(), name: "RTX 4090".into(), vram_mb: 24000, free_mb: 23000, integrated: false }], ..hw };
-        let p = plan(m, &big, 0);
-        assert!(p.full_gpu && p.slots == 2 && p.context == 16384);
+        let p = plan(Footprint::of(m), &big, 0);
+        assert!(p.placement == Placement::Gpu && p.slots == 2 && p.context == 16384);
     }
 }

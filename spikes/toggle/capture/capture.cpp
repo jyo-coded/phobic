@@ -5,11 +5,13 @@
 // 152 of 192 architectures name their layer outputs "l_out"; the newer llama_get_embeddings_layer_inp API
 // covers only 39 of them (not Gemma 3, Mistral, Qwen2, GLM or DeepSeek-V2).
 //
-// Usage: capture ENGINE_DIR MODEL.gguf PROMPTS.bin OUT.f32 [positions=3] [n_gpu_layers=99] [device]
+// Usage: capture ENGINE_DIR MODEL.gguf PROMPTS.bin OUT.f32 [positions=3] [n_gpu_layers=99] [device] [cpu_experts=0]
 //   ENGINE_DIR   folder holding the llama.cpp release DLLs; backends are loaded from there
 //   PROMPTS.bin  UTF-8 prompts, already rendered with the model's chat template, each ended by a NUL byte.
 //                They are tokenized with parse_special=true and add_special=false: a rendered template already
 //                contains any BOS text the model needs, so adding one would double it.
+//   cpu_experts  1 keeps the expert weights of a mixture-of-experts model in system RAM (the rest can then fit a
+//                small GPU), like llama-server's --cpu-moe
 //   OUT.f32      int32 header {n_prompts, n_layer, n_embd, positions},
 //                then float32 [n_prompts][n_layer][positions][n_embd]: layer i = output of layer i, positions in
 //                prompt order. Rows the engine did not compute (the last layer may keep only the output token)
@@ -71,7 +73,7 @@ static int fail(const char * msg) {
 
 int main(int argc, char ** argv) {
     if (argc < 5) {
-        fprintf(stderr, "usage: capture ENGINE_DIR MODEL.gguf PROMPTS.bin OUT.f32 [positions=3] [n_gpu_layers=99] [device]\n");
+        fprintf(stderr, "usage: capture ENGINE_DIR MODEL.gguf PROMPTS.bin OUT.f32 [positions=3] [n_gpu_layers=99] [device] [cpu_experts=0]\n");
         return 2;
     }
     const char * engine_dir = argv[1];
@@ -79,6 +81,7 @@ int main(int argc, char ** argv) {
     const int positions = argc > 5 ? atoi(argv[5]) : 3;
     const int n_gpu_layers = argc > 6 ? atoi(argv[6]) : 99;
     const char * device = argc > 7 ? argv[7] : nullptr;
+    const bool cpu_experts = argc > 8 && atoi(argv[8]) != 0;
     if (positions < 1) return fail("positions must be at least 1");
 
     std::ifstream in(argv[3], std::ios::binary);
@@ -104,6 +107,12 @@ int main(int argc, char ** argv) {
         if (!devs[0]) return fail("unknown device name (see llama-server --list-devices)");
         mp.devices = devs;
     }
+    // same pattern as llama.cpp's LLM_FFN_EXPS_REGEX
+    const llama_model_tensor_buft_override overrides[2] = {
+        {"\\.ffn_(up|down|gate|gate_up)_(ch|)exps", ggml_backend_cpu_buffer_type()},
+        {nullptr, nullptr},
+    };
+    if (cpu_experts) mp.tensor_buft_overrides = overrides;
     llama_model * model = llama_model_load_from_file(model_path, mp);
     if (!model) return fail("cannot load the model");
     const llama_vocab * vocab = llama_model_get_vocab(model);
