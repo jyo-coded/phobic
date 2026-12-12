@@ -20,6 +20,7 @@ pub mod paths;
 pub mod policy;
 pub mod profile;
 pub mod proxy;
+pub mod sandbox;
 pub mod settings;
 pub mod studio;
 pub mod tools;

@@ -93,6 +93,8 @@ async fn main() {
             Ok(())
         }
         Some("studio") => studio(&args[1..]).await,
+        Some("protect") if args.get(1).map(String::as_str) == Some("run") => protect_run(&args[2..].join(" ")).await,
+        Some("protect") => protect(args.get(1).map(String::as_str).unwrap_or("status")).await,
         Some("--unrestricted") => interactive(Mode::Unrestricted(0.0)).await,
         Some("-h" | "--help" | "help") => {
             println!("{}", HELP);
@@ -107,6 +109,62 @@ async fn main() {
         eprintln!("{RED}Error:{RESET} {e:#}");
         std::process::exit(1);
     }
+}
+
+/// Runs one command in the sandbox and shows its raw result (for checking a tool works there).
+async fn protect_run(cmdline: &str) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let started = std::time::Instant::now();
+    let dir = std::env::current_dir()?;
+    let (mut cmd, input) = agentcore::sandbox::command(cmdline, &dir, &[], false)?;
+    let mut child = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    child.stdin.take().unwrap().write_all(&input).await?;
+    let out = child.wait_with_output().await?;
+    print!("{}", String::from_utf8_lossy(&out.stdout));
+    eprint!("{}", String::from_utf8_lossy(&out.stderr));
+    eprintln!("{DIM}[exit {} in {:.2} s]{RESET}", out.status.code().unwrap_or(-1), started.elapsed().as_secs_f64());
+    Ok(())
+}
+
+async fn protect(what: &str) -> Result<()> {
+    use agentcore::sandbox;
+    match what {
+        "setup" => {
+            println!("{BOLD}Let Windows enforce the sandbox{RESET}");
+            println!("  - creates two local accounts that only run the agent's commands (hidden from the sign-in screen)");
+            println!("  - adds firewall rules that cut those accounts off from the network, except through the guard");
+            println!("  - lets them read the developer tools on your PATH, and nothing else in your profile");
+            println!("{DIM}Windows asks for admin rights once. `agent protect remove` undoes everything.{RESET}");
+            for s in sandbox::setup(false)? {
+                println!("  {GREEN}✓{RESET} {s}");
+            }
+        }
+        "remove" => {
+            for s in sandbox::remove()? {
+                println!("  {GREEN}✓{RESET} {s}");
+            }
+        }
+        "test" => {
+            let dir = std::env::current_dir()?;
+            let guard = guard::Guard::new(agentcore::policy::Policy { workspace: dir.clone(), app_home: agentcore::paths::home(), unrestricted: false, allowed_hosts: Default::default(), blocked_hosts: Default::default() });
+            let proxy = agentcore::proxy::start(guard).await?;
+            for p in sandbox::self_test(proxy.port).await? {
+                let mark = match (p.pass, p.known_limit) { (true, _) => format!("{GREEN}✓{RESET}"), (_, true) => format!("{YELLOW}!{RESET}"), _ => format!("{RED}✗{RESET}") };
+                println!("  {mark} {:<62} {DIM}{}{RESET}", p.what, p.detail);
+            }
+        }
+        _ => {
+            let s = sandbox::status();
+            println!("{}", if s.enforced { format!("{GREEN}Enforced by Windows.{RESET}") } else { format!("{YELLOW}Not enforced:{RESET} {}", s.reason) });
+            for t in &s.tools {
+                println!("  {DIM}may read{RESET} {t}");
+            }
+            for t in &s.projects {
+                println!("  {DIM}may change{RESET} {t}");
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn studio(args: &[String]) -> Result<()> {
@@ -150,6 +208,8 @@ const HELP: &str = "Local coding agent
   agent status          what is installed and where
   agent models          models recommended for this machine
   agent studio          build a refusal profile for the current model (about 15-20 minutes)
+  agent protect setup   let Windows itself enforce the sandbox (one admin prompt)
+  agent protect test    try to escape the sandbox and show what held
 
 Inside a session:  /original  /unrestricted [strength|strong]  /guard  /new  /help  /exit";
 

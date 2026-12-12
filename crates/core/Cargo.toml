@@ -20,5 +20,7 @@ zip.workspace = true
 chrono.workspace = true
 url.workspace = true
 
+agent-sandbox = { path = "../sandbox" }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
