@@ -197,6 +197,9 @@ fn stuck(text: &str) -> bool {
 pub struct Engine {
     /// The model name an external engine expects; None for our own engine
     external: Option<String>,
+    /// Started by another copy of the app: used, but never stopped by us
+    borrowed: bool,
+    pub placement: Placement,
     _job: Option<crate::job::Job>,
     child: Mutex<Option<Child>>,
     pub url: String,
@@ -228,20 +231,58 @@ fn random_key() -> String {
     hex::encode(Sha256::digest(seed.as_bytes()))[..40].to_string()
 }
 
-/// Kills an engine left over from a crashed session (its pid is kept in the logs folder).
-fn kill_stale() {
-    let pid_file = paths::logs().join("engine.pid");
-    if let Ok(pid) = std::fs::read_to_string(&pid_file) {
-        let pid = pid.trim();
-        if !pid.is_empty() && cfg!(windows) {
-            // only kill it if that pid still belongs to llama-server
-            let check = hidden(Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"])).output();
-            if check.map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("llama-server")).unwrap_or(false) {
-                let _ = hidden(Command::new("taskkill").args(["/PID", pid, "/T", "/F"])).output();
+/// A running engine, noted in the app's (private) folder so that the desktop app and the command line share one
+/// instead of fighting for the GPU.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Note {
+    pid: u32,
+    /// The app that started it, and stops it when it ends
+    owner: u32,
+    url: String,
+    api_key: String,
+    model: PathBuf,
+    adapters: Vec<PathBuf>,
+    placement: Placement,
+    context: u32,
+    slots: u32,
+}
+
+fn note_file(owner: u32) -> PathBuf {
+    paths::logs().join(format!("engine-{owner}.json"))
+}
+
+/// Is this process still the program we think it is?
+fn is_running(pid: u32, name: &str) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, ProcessRefreshKind::nothing());
+    sys.process(Pid::from_u32(pid)).is_some_and(|p| p.name().to_string_lossy().to_lowercase().starts_with(name))
+}
+
+/// Engines that other running copies of the app have open. Ones whose app is gone (it crashed) are stopped.
+fn others() -> Vec<Note> {
+    let files = std::fs::read_dir(paths::logs()).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut out = Vec::new();
+    for f in files.into_iter().filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with("engine-") && n.to_string_lossy().ends_with(".json"))) {
+        let Some(n) = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Note>(&t).ok()) else { continue };
+        let alive = is_running(n.pid, "llama-server");
+        if alive && is_running(n.owner, "agent") {
+            if n.owner != std::process::id() {
+                out.push(n);
+            }
+            continue;
+        }
+        if alive {
+            use sysinfo::{Pid, ProcessesToUpdate, System};
+            let mut sys = System::new();
+            sys.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(n.pid)]), true);
+            if let Some(p) = sys.process(Pid::from_u32(n.pid)) {
+                p.kill();
             }
         }
-        let _ = std::fs::remove_file(pid_file);
+        let _ = std::fs::remove_file(f);
     }
+    out
 }
 
 impl Engine {
@@ -250,7 +291,7 @@ impl Engine {
             bail!("the engine is not installed yet");
         }
         paths::ensure_dirs()?;
-        kill_stale();
+        others(); // stops engines whose app crashed
         let home = paths::home();
         let port = free_port()?;
         let api_key = random_key();
@@ -272,7 +313,9 @@ impl Engine {
             args.extend(["-dev".into(), dev.clone()]);
         }
         match opts.placement {
-            Placement::Gpu => args.extend(["-ngl".into(), "99".into()]),
+            // Read the file instead of mapping it: once the weights are on the GPU, no copy stays in RAM. Measured on the
+            // 4B model: 0.6 GB instead of 2.7 GB of RAM, half a second longer to load, the same speed.
+            Placement::Gpu => args.extend(["-ngl".into(), "99".into(), "-lm".into(), "none".into()]),
             // the engine measures what fits and, for expert models, moves experts out first
             Placement::Experts | Placement::Split => args.extend(["--fit".into(), "on".into(), "--fit-target".into(), "384".into()]),
             Placement::Cpu => args.extend(["-ngl".into(), "0".into()]),
@@ -297,7 +340,7 @@ impl Engine {
         let mut cmd = Command::new(server_exe());
         cmd.args(&args).current_dir(&home).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
         let child = hidden(&mut cmd).spawn().context("could not start the engine")?;
-        std::fs::write(paths::logs().join("engine.pid"), child.id().to_string())?;
+        let pid = child.id();
         // the engine lives in a job owned by this process: if the app exits or crashes, the engine goes with it
         let job = crate::job::Job::new();
         if let Some(j) = &job {
@@ -306,6 +349,8 @@ impl Engine {
 
         let mut engine = Engine {
             external: None,
+            borrowed: false,
+            placement: opts.placement,
             _job: job,
             child: Mutex::new(Some(child)),
             url: format!("http://127.0.0.1:{port}"),
@@ -336,7 +381,22 @@ impl Engine {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         engine.load_seconds = started.elapsed().as_secs_f64();
+        let me = std::process::id();
+        let note = Note { pid, owner: me, url: engine.url.clone(), api_key: engine.api_key.clone(), model: opts.model, adapters: opts.adapters, placement: opts.placement, context: engine.context, slots };
+        std::fs::write(note_file(me), serde_json::to_vec(&note)?)?;
         Ok(engine)
+    }
+
+    /// Uses the engine another copy of the app has already loaded with the same model, if there is one.
+    pub async fn share(model: &Path, adapters: &[PathBuf], context: u32) -> Option<Engine> {
+        for n in others().into_iter().filter(|n| n.model == model && n.adapters == adapters && (context == 0 || n.context == context)) {
+            let client = reqwest::Client::builder().build().ok()?;
+            let ok = client.get(format!("{}/health", n.url)).timeout(Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success());
+            if ok {
+                return Some(Engine { external: None, borrowed: true, placement: n.placement, _job: None, child: Mutex::new(None), url: n.url, api_key: n.api_key, has_profile: n.adapters.len() == 1, n_adapters: n.adapters.len(), context: n.context, slots: n.slots, load_seconds: 0.0, client });
+            }
+        }
+        None
     }
 
     /// Uses a server that is already running (Colibri, LM Studio, Ollama, vLLM, …) through the OpenAI-compatible API.
@@ -358,7 +418,7 @@ impl Engine {
             Err(_) => Value::Null,
         };
         let known = props["default_generation_settings"]["n_ctx"].as_u64().or_else(|| ["max_model_len", "context_length", "max_context_length"].iter().find_map(|k| entry[*k].as_u64()));
-        Ok(Engine { external: Some(entry["id"].as_str().unwrap_or_default().to_string()), _job: None, child: Mutex::new(None), url: base, api_key: String::new(), has_profile: false, n_adapters: 0, context: if context > 0 { context } else { known.unwrap_or(16384).min(131_072) as u32 }, slots: 1, load_seconds: 0.0, client })
+        Ok(Engine { borrowed: false, placement: Placement::Gpu, external: Some(entry["id"].as_str().unwrap_or_default().to_string()), _job: None, child: Mutex::new(None), url: base, api_key: String::new(), has_profile: false, n_adapters: 0, context: if context > 0 { context } else { known.unwrap_or(16384).min(131_072) as u32 }, slots: 1, load_seconds: 0.0, client })
     }
 
     pub fn is_external(&self) -> bool {
@@ -369,7 +429,7 @@ impl Engine {
     }
 
     fn exited(&self) -> Option<i32> {
-        if self.external.is_some() {
+        if self.external.is_some() || self.borrowed {
             return None;
         }
         let mut guard = self.child.lock().unwrap();
@@ -381,6 +441,10 @@ impl Engine {
     }
 
     pub fn running(&self) -> bool {
+        // a borrowed engine ends with the app that owns it
+        if self.borrowed {
+            return others().iter().any(|n| n.url == self.url);
+        }
         self.exited().is_none()
     }
 
@@ -388,8 +452,8 @@ impl Engine {
         if let Some(mut c) = self.child.lock().unwrap().take() {
             let _ = c.kill();
             let _ = c.wait();
+            let _ = std::fs::remove_file(note_file(std::process::id()));
         }
-        let _ = std::fs::remove_file(paths::logs().join("engine.pid"));
     }
 
     /// The fields that select the mode: explicit adapter scale and the mode's own cache slot.
@@ -581,9 +645,20 @@ mod tests {
 
     #[test]
     fn mode_fields_are_always_explicit() {
-        let e = Engine { external: None, _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
+        let e = Engine { external: None, borrowed: false, placement: Placement::Gpu, _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
         assert_eq!(e.mode_fields(Mode::Original), json!({"lora": [{"id": 0, "scale": 0.0}], "id_slot": 0}));
         assert_eq!(e.mode_fields(Mode::Unrestricted(0.875)), json!({"lora": [{"id": 0, "scale": 0.875}], "id_slot": 1}));
+    }
+
+    #[test]
+    fn running_programs_are_recognised() {
+        let me = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().to_lowercase();
+        assert!(is_running(std::process::id(), &me[..6]), "this test itself runs as {me}");
+        assert!(!is_running(std::process::id(), "llama-server") && !is_running(u32::MAX - 3, ""));
+        let mut other = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" }).args(if cfg!(windows) { &["-n", "5", "127.0.0.1"][..] } else { &["5"][..] }).stdout(Stdio::null()).spawn().unwrap();
+        assert!(is_running(other.id(), if cfg!(windows) { "ping" } else { "sleep" }), "another program");
+        let _ = other.kill();
+        let _ = other.wait();
     }
 
     #[test]

@@ -468,6 +468,9 @@ impl Hub {
                 let answer = rx.await.unwrap_or(Answer::no());
                 hub.emit(UiEvent::ApprovalClosed { id, session });
                 if let Some(l) = &live {
+                    if let Some((_, since)) = &mut l.recorder.lock().unwrap().tool {
+                        *since = Instant::now(); // the time you took to answer is not the command's
+                    }
                     hub.tool_state(l, ToolState::Running);
                     hub.set_state(l, RunState::Working);
                 }
@@ -1016,10 +1019,15 @@ impl Hub {
 }
 
 async fn start_own(spec: Spec, context: u32, key: String) -> Result<Loaded> {
+    let adapters: Vec<PathBuf> = current_profile(&spec).iter().map(|p| p.adapter_path()).collect();
+    if let Some(e) = Engine::share(&spec.path, &adapters, context).await {
+        let plan = app::Plan { device: None, placement: e.placement, context: e.context, slots: e.slots, note: "Shared with another window of this app that is open.".into() };
+        return Ok(Loaded { engine: Arc::new(e), key, plan, name: spec.name });
+    }
     let hw = tokio::task::spawn_blocking(app::scan_hardware).await?;
     let mut plan = app::plan(spec.footprint, &hw, context);
     plan.context = plan.context.min(spec.context_max);
-    let engine = Engine::start(StartOptions { adapters: current_profile(&spec).iter().map(|p| p.adapter_path()).collect(), model: spec.path, device: plan.device.clone(), placement: plan.placement, context: plan.context, slots: plan.slots }).await?;
+    let engine = Engine::start(StartOptions { adapters, model: spec.path, device: plan.device.clone(), placement: plan.placement, context: plan.context, slots: plan.slots }).await?;
     Ok(Loaded { engine: Arc::new(engine), key, plan, name: spec.name })
 }
 

@@ -228,7 +228,13 @@ on("core", (e) => {
   }
 });
 
-window.addEventListener("focus", () => app.open && app.page === "session" && set("unread", app.open.meta.id, false));
+let seen = Date.now();
+window.addEventListener("focus", () => {
+  if (app.open && app.page === "session") set("unread", app.open.meta.id, false);
+  // the command line works on the same history: look for what it added while this window was away
+  if (app.loaded && app.page !== "setup" && Date.now() - seen > 15_000) void refresh();
+  seen = Date.now();
+});
 
 /** New entries are at the end, so look there first. */
 function lastIndex(items: C.Item[], id: number): number {

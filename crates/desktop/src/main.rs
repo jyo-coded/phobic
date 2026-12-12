@@ -108,7 +108,7 @@ async fn overview(app: AppHandle, core: State<'_, Core>) -> Res<Overview> {
     core.hub(&app).await?.overview().await.map_err(e)
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Clone)]
 struct LaunchArgs {
     project: Option<String>,
     task: Option<String>,
@@ -117,23 +117,20 @@ struct LaunchArgs {
 /// `agent-desktop.exe [--project <folder>] [--task "<text>"]` (or a bare folder path) opens straight into a project.
 #[tauri::command]
 fn launch_args() -> LaunchArgs {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    parse_args(std::env::args().skip(1).collect(), &std::env::current_dir().unwrap_or_default())
+}
+
+fn parse_args(args: Vec<String>, cwd: &std::path::Path) -> LaunchArgs {
     let mut out = LaunchArgs::default();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--project" => {
-                out.project = args.get(i + 1).cloned();
-                i += 1;
-            }
-            "--task" => {
-                out.task = args.get(i + 1).cloned();
-                i += 1;
-            }
-            a if !a.starts_with('-') && PathBuf::from(a).is_dir() => out.project = Some(a.to_string()),
+    let folder = |a: &str| Some(cwd.join(a)).filter(|p| p.is_dir()).map(|p| p.display().to_string());
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--project" => out.project = args.next().and_then(|p| folder(&p)),
+            "--task" => out.task = args.next(),
+            a if !a.starts_with('-') => out.project = folder(a).or(out.project),
             _ => {}
         }
-        i += 1;
     }
     out
 }
@@ -501,6 +498,18 @@ async fn usage() -> Res<Usage> {
 
 fn main() {
     tauri::Builder::default()
+        // one window per installation: starting the app again brings the open one forward (and opens the folder given)
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            let launch = parse_args(args.into_iter().skip(1).collect(), &PathBuf::from(cwd));
+            if launch.project.is_some() {
+                let _ = app.emit("launch", launch);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Core::default())
         .invoke_handler(tauri::generate_handler![

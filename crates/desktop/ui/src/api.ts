@@ -13,7 +13,7 @@ export type StudioOutcome = { profile: C.Profile; base_refusal: number; sweep: [
 /** name → [arguments, result] */
 type Calls = {
   overview: [{}, C.Overview];
-  launch_args: [{}, { project: string | null; task: string | null }];
+  launch_args: [{}, Launch];
   ready: [{}, void];
   purposes: [{}, [string, string][]];
   save_settings: [{ settings: C.Settings }, void];
@@ -61,7 +61,8 @@ type Calls = {
   usage: [{}, { app_mb: number; engine_mb: number }];
 };
 
-type Events = { core: C.UiEvent; progress: Progress; studio: StudioProgress; "maximize-hover": boolean };
+export type Launch = { project: string | null; task: string | null };
+type Events = { launch: Launch; core: C.UiEvent; progress: Progress; studio: StudioProgress; "maximize-hover": boolean };
 
 export type CallName = keyof Calls;
 export type CallArgs<K extends CallName> = Calls[K][0];

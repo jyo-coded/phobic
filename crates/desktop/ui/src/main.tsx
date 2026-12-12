@@ -1,5 +1,5 @@
 import { render } from "solid-js/web";
-import { call, inApp } from "./api";
+import { call, inApp, on, type Launch } from "./api";
 import { App } from "./App";
 import { act, app, applyTheme, newSession, openSession, refresh, set } from "./state";
 import "./style/base.css";
@@ -13,16 +13,20 @@ addEventListener("contextmenu", (e) => !(e.target as HTMLElement).closest("input
 applyTheme();
 render(() => <App />, document.getElementById("root")!);
 
+async function open(a: Launch | undefined): Promise<boolean> {
+  if (!a?.project) return false;
+  const p = await act("open_project", { path: a.project });
+  if (p) await newSession(p.id);
+  if (p && a.task && app.open) void act("send", { id: app.open.meta.id, text: a.task, files: [] });
+  return !!p;
+}
+on("launch", (a) => void open(a)); // the app was started a second time with a folder
+
 await refresh();
 applyTheme();
 if (!app.status?.ready) set("page", "setup");
 else {
-  const args = await act("launch_args");
   const last = localStorage.getItem("last");
-  if (args?.project) {
-    const p = await act("open_project", { path: args.project });
-    if (p) await newSession(p.id);
-    if (args.task && app.open) void act("send", { id: app.open.meta.id, text: args.task, files: [] });
-  } else if (last && app.sessions.some((s) => s.id === last && !s.archived)) await openSession(last);
+  if (!(await open(await act("launch_args"))) && last && app.sessions.some((s) => s.id === last && !s.archived)) await openSession(last);
 }
 void call("ready");

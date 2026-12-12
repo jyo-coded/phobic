@@ -3,17 +3,45 @@
   "productName": "Local Coding Agent",
   "version": "0.2.0",
   "identifier": "dev.local-coding-agent.desktop",
-  "build": { "frontendDist": "ui/dist", "devUrl": "http://localhost:5178" },
+  "build": {
+    "frontendDist": "ui/dist",
+    "devUrl": "http://localhost:5178"
+  },
   "app": {
     "withGlobalTauri": false,
     "windows": [
       {
-        "label": "main", "title": "Local Coding Agent", "width": 1280, "height": 840, "minWidth": 480, "minHeight": 520, "center": true,
-        "decorations": false, "transparent": true, "shadow": true, "visible": false, "dragDropEnabled": true,
-        "windowEffects": { "effects": ["mica"] }
+        "label": "main",
+        "title": "Local Coding Agent",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 480,
+        "minHeight": 520,
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "visible": false,
+        "dragDropEnabled": true,
+        "windowEffects": {
+          "effects": [
+            "mica"
+          ]
+        },
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,msEdgeTranslate,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-extensions --enable-low-end-device-mode --disable-rgba-4444-textures"
       }
     ],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self'" }
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self'"
+    }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png", "icons/32x32.png", "icons/128x128.png"] }
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png",
+      "icons/32x32.png",
+      "icons/128x128.png"
+    ]
+  }
 }

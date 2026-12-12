@@ -278,8 +278,13 @@ export function Transcript(p: { scroller: (el: HTMLDivElement) => void; onAway: 
       } else stick();
     });
   }));
+  // Only you scrolling up stops the following. Growing text also moves the end away for a moment, which must not.
+  let top = 0;
   const scrolled = () => {
-    follow = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    const rest = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (rest < 60) follow = true;
+    else if (el.scrollTop < top - 2) follow = false;
+    top = el.scrollTop;
     p.onAway(!follow);
   };
   return (
