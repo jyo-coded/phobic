@@ -69,7 +69,7 @@ function Bar() {
             </Show>
             <button class="chip hide-narrow" classList={{ on: app.panel === "activity" }} title={v().uncontained === null ? "The sandbox holds commands. Show what the guard decided." : "Commands are checked but not held. Show what the guard decided."} onClick={() => flip("activity")}><Icon name={v().uncontained === null ? "shield-check" : "shield-alert"} small class={v().uncontained === null ? "" : "warn"} /></button>
             <button class="chip num" classList={{ on: app.panel === "details" }} title={v().meta.context_limit ? `Context: ${v().meta.context_used.toLocaleString()} of ${v().meta.context_limit.toLocaleString()} tokens` : "Session details"} onClick={() => flip("details")}>
-              <span class="meter" classList={{ high: part() > 0.6, full: part() > 0.85 }}><i style={{ width: `${Math.max(part() * 100, 2)}%` }} /></span><span class="hide-narrow">{Math.round(part() * 100)}%</span>
+              <span class="meter" classList={{ high: part() > 0.6, full: part() > 0.85 }}><i style={{ "--part": Math.max(part(), 0.02) }} /></span><span class="hide-narrow">{Math.round(part() * 100)}%</span>
             </button>
             <MenuButton class="icon" label="More" items={() => sessionMenu(v().meta, () => setEdit(true))}><Icon name="ellipsis" /></MenuButton>
             <IconButton icon="panel-right" label="Show or hide the panel (Ctrl+J)" on={!!app.panel} onClick={() => set("panel", app.panel ? null : "changes")} />

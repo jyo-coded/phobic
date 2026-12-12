@@ -38,7 +38,8 @@
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: var(--r1); color: var(--ink-2); font-size: 12.5px; white-space: nowrap; min-width: 0; transition: background var(--fast), color var(--fast); }
 button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .meter { width: 34px; height: 4px; border-radius: 2px; background: var(--press); overflow: hidden; }
-.meter i { display: block; height: 100%; border-radius: 2px; background: var(--ink-2); transition: width 500ms var(--ease), background var(--calm); transform-origin: left; }
+.meter i, .big-meter i, .progress i { display: block; height: 100%; width: 100%; transform: scaleX(var(--part, 0)); transform-origin: left; }
+.meter i { background: var(--ink-2); transition: transform 500ms var(--ease), background var(--calm); }
 .meter.high i { background: var(--need); } .meter.full i { background: var(--bad); }
 
 /* ---------------------------------------------------------------- transcript */
@@ -227,7 +228,7 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .facts dt { color: var(--ink-3); }
 .facts dd { overflow-wrap: anywhere; }
 .big-meter { height: 8px; border-radius: 4px; background: var(--press); overflow: hidden; margin: 8px 0 7px; }
-.big-meter i { display: block; height: 100%; background: var(--ink-2); border-radius: 4px; transition: width 500ms var(--ease); }
+.big-meter i { background: var(--ink-2); transition: transform 500ms var(--ease); }
 
 @media (max-width: 1100px) { .panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: var(--shadow-menu); max-width: calc(100% - 40px); } }
 @media (max-width: 700px) { .scroll { padding-inline: 16px; } .dock { padding-inline: 12px; } .hide-narrow { display: none !important; } }

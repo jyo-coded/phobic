@@ -87,7 +87,7 @@ function Building() {
           )}
         </For>
       </div>
-      <div class="progress" classList={{ wait: !now() }} style="margin: 16px 0"><i style={{ width: `${((Math.max(0, at()) + (now() ? now()!.done / Math.max(1, now()!.total) : 0)) / stages.length) * 100}%` }} /></div>
+      <div class="progress" classList={{ wait: !now() }} style="margin: 16px 0"><i style={{ "--part": (Math.max(0, at()) + (now() ? now()!.done / Math.max(1, now()!.total) : 0)) / stages.length }} /></div>
       <button class="btn" onClick={() => act("cancel")}>Cancel</button>
     </>
   );

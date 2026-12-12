@@ -229,3 +229,70 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
   - The engine cannot outlive a crashed app and keep holding GPU memory.
 - **Limits:**
   - Not a security boundary: WMI-created processes escape, and there is a tiny window before assignment. Level 2 covers these.
+
+## D-016 · Windows sandbox: own accounts, network filters and a write-restricted token
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Decision:**
+  - Commands run as one of two dedicated local accounts. Network filters (Windows Filtering Platform, plus a visible firewall rule) cut both off; one may reach programs on this computer when a project allows it.
+  - Each command's token may only write where a per-project capability was granted. Folder access is granted to a group, never to the accounts themselves.
+  - Each command has its own window station and desktop.
+- **Why:**
+  - Writing our own small crate (about 1,000 lines) keeps the security-critical part readable and free of other projects' code.
+  - File permissions and filters are enforced by Windows, so programs that ignore proxy settings simply can't connect.
+- **Lessons:**
+  - **Never edit the access list of the interactive desktop** (`WinSta0\Default`). An early version removed its own entry from it, and no new program could start until the next sign-in. The command's own token is restricted instead.
+  - Programs look at the folders above a project. PowerShell silently starts in `C:\` when it can't. The sandbox may pass through these folders without listing them, and commands refuse to run anywhere but the project.
+  - A filter on Windows' name service (RPC layer) has no effect on local calls, so name lookups stay a known limit.
+
+## D-017 · Linux sandbox: bubblewrap without a network device
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Decision:** Commands get their own view of the file system and a network with nothing in it. A helper inside passes connections to the guard's proxy through a socket file.
+- **Why:** There is no route to block, so nothing can be forgotten; name lookups and pings are impossible too. bubblewrap is a small, widely packaged program, used unmodified.
+
+## D-018 · The core lives in the app; no background service
+
+- **Date:** 2026-12-12
+- **Status:** Accepted (replaces the service in the first architecture draft)
+- **Decision:** Both interfaces use the `hub` directly. They share the history file and the loaded engine.
+- **Why:** A service would add an open endpoint, an installer step and a process that is always running. Sharing the engine gives the benefit that mattered.
+
+## D-019 · SQLite for everything that is remembered
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:** One file, safe against crashes, full-text search built in, public domain. File versions are stored in it compressed, so undo doesn't depend on Git and works in any folder.
+
+## D-020 · Interface: SolidJS and TypeScript in Tauri, types generated from Rust
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:**
+  - Solid updates exactly the text that changed. A streaming reply redraws one block, not the conversation.
+  - The whole interface is about 130 KB compressed; pages and the code highlighter load when needed.
+  - Generated types make a mismatch between core and interface a build error.
+- **Design rule:** the interface is neutral; colour always means something (green verified, blue needs you, red refused or failed, orange refusals off).
+
+## D-021 · "Done" is checked by the app
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Decision:** Syntax errors are reported to the model right after writing. If code changed, the project's tests run before the turn ends, and failures go back to the model up to three times.
+- **Rejected after measuring:** a final pass in which the model compares its work with the request. It did not improve the feature task (0 of 6, as before) and took 60% longer.
+
+## D-022 · Expert models: the engine's fitting, not its expert cache
+
+- **Date:** 2026-12-12
+- **Status:** Accepted (replaces D-010 for models that fit in RAM)
+- **Decision:** Shared weights go to the GPU, with the experts of as many layers as fit; the rest stays in RAM. The refusal switch works in every placement.
+- **Why:** At the same GPU memory, whole layers of experts gave 62 tokens/s and the engine's expert cache 51 (granite 1B, machine A).
+- **Colibri** and other engines can be connected through their OpenAI-compatible address. The switch needs our engine.
+
+## D-023 · The model is read, not mapped, when it fits on the GPU
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:** 0.6 GB of RAM instead of 2.7 GB, half a second more to load, the same speed.

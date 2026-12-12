@@ -4,6 +4,10 @@ Policy: [D-011](decisions.md#d-011--licensing-policy).
 
 **"Verified"** means the license was read from the project's own LICENSE file or official page during the 2026-12-11 research. **"Reported"** means it came from secondary sources and must be checked before use.
 
+**Everything linked into the product** is listed with its licence in [third-party.md](third-party.md), written by `scripts/licences.py`. All of it allows closed-source, commercial use.
+
+**No code was copied** from other agents. Their documentation was read for ideas (session lists, change badges, permission modes, transcript detail levels); the design and the code are our own.
+
 ## Engines and model tooling
 
 | Component | License | Status (Dec 2026) | How we would use it |
@@ -21,12 +25,18 @@ Policy: [D-011](decisions.md#d-011--licensing-policy).
 
 | Component | License | Status | How we would use it |
 |---|---|---|---|
-| OpenAI Codex (codex-rs) | Apache-2.0, verified | Very active | Vendor selected pieces (Windows sandbox, execpolicy, apply_patch) with notices; app-server protocol as a design model |
+| OpenAI Codex (codex-rs) | Apache-2.0, verified | Very active | Not used. Its public documentation confirmed the idea of a restricted token with capability SIDs; our sandbox is written from scratch |
+| bubblewrap | LGPL-2.0-or-later | Active | Linux: started as a separate, unmodified program from the user's system; not shipped |
+| SQLite (bundled through rusqlite) | Public domain | Active | History |
+| tree-sitter and its grammars | MIT | Active | Syntax checks |
+| SolidJS, marked | MIT | Active | Interface |
+| highlight.js | BSD-3-Clause | Active | Code colours |
+| Lucide icons | ISC | Active | Icons, copied into `ui/src/parts/icons.ts` |
 | OpenCode (anomalyco) | MIT, verified | v2.5.1, about 9 releases/week | Baseline for benchmarks; UX reference; no fork |
 | pi (pi-mono) | MIT, reported | Active | Design reference for small prompts |
 | Anthropic sandbox-runtime (srt) | Apache-2.0, verified | Beta; Windows alpha | Design reference; possible reuse of its Linux/macOS backends |
-| Microsoft Execution Containers (MXC) | MIT, **reported only** | GA 2026-10-07 | Windows sandbox backend candidate (spike 1c). Caveats: eligible builds send four required telemetry events that admin policy can't block; `--audit` turns sandboxing off; activity reports exist only for Windows process containers |
-| hudsucker (Rust MITM proxy) | MIT / Apache-2.0, reported | Active | Egress proxy foundation |
+| Microsoft Execution Containers (MXC), not used | MIT, **reported only** | GA 2026-10-07 | Windows sandbox backend candidate (spike 1c). Caveats: eligible builds send four required telemetry events that admin policy can't block; `--audit` turns sandboxing off; activity reports exist only for Windows process containers |
+| hudsucker (Rust MITM proxy) | MIT / Apache-2.0, reported | Active | Not used; the proxy is our own |
 | mitmproxy | MIT, verified | Active | Reference; optional power-user add-on |
 | rappct (Rust AppContainer) | to confirm | — | Candidate if we use AppContainer directly |
 | Crush (Charm) | FSL-1.1-MIT | — | **Not usable** (non-compete term) |
@@ -51,6 +61,7 @@ Policy: [D-011](decisions.md#d-011--licensing-policy).
 | Model | License |
 |---|---|
 | Qwen3-4B-Instruct-2507 | Apache-2.0, verified on Hugging Face |
+| granite-3.1-1b-a400m-instruct | Apache-2.0, verified on Hugging Face (test model for the Studio) |
 | gpt-oss-20b | Apache-2.0 |
 | Devstral Small 2 | Apache-2.0 |
 | Qwen3.6-35B-A3B | Apache-2.0 |

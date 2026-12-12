@@ -85,16 +85,58 @@ Each run is a fresh copy of the project and one `agent run "<task>"`. Tests are 
 - Writing new tests from scratch is limited by the 4B model's test-writing accuracy.
 - Bigger models and more VRAM are the lever there.
 - These are small samples (1–3 runs per cell), and generation is sampled, so they show direction, not rates.
-- The OpenCode baseline comparison is still to run.
+- The comparison with OpenCode is below.
 
 **Other measured numbers:**
 - Agent prompt including tool definitions: about 850 tokens. The old OpenCode-based prompt was about 8,700.
 - Engine ready: 2.8–4.4 s.
-- Desktop app: about 70 MB RAM.
+- Desktop app: the 70 MB first reported here left out the web view's processes. See the second run below for the full figure.
 - Engine at 8k: 3.1 GB VRAM.
 - Generation: 43–52 tok/s.
 - Prompt reading: about 450 tok/s.
 - Prompt-cache reuse between steps is typically 80–95% of the prompt.
+
+### 2026-12-12 · comparison with OpenCode 2.5.1
+
+Setup: machine A; the same llama-server (b12977, everything on the GPU, 12,288 tokens of context), the same model (Qwen3-4B-Instruct-2507 Q4_K_M), the same two tasks, fresh copies, results judged by tests run afterwards. Script: [`bench/compare.py`](../bench/compare.py).
+
+| Task | Agent | Solved | Median time | Tokens read | Tokens written |
+|---|---|---|---|---|---|
+| Fix a module until its tests pass | ours | **5 of 5** | **17 s** | 1,543 | 691 |
+| | OpenCode | 0 of 3 | 37 s | 4,598 | 1,124 |
+| Add two methods and tests; judged by hidden tests | ours | 0 of 5 | 37 s | 2,338 | 1,547 |
+| | OpenCode | 0 of 3 | 40 s | 5,121 | 1,172 |
+
+**Reading:**
+- With this small model, ours is about twice as fast on the first task and solves it. OpenCode is made for large models; its first request alone is about 7,800 tokens, ours about 850.
+- Neither solves the second task. The model makes `apply_discount` return the discounted total instead of changing `total()`, and writes tests that agree with its misreading.
+- With 16,384 tokens of context the cache no longer fits a 4 GB card, and generation drops from about 50 to 13 tokens/s.
+- Small samples (3 to 5 runs). This says nothing about large models. "60 times faster" remains an aspiration, not a result.
+- The comparison found a real bug in our sandbox first (tests of projects inside the user profile ran in the wrong folder). The numbers are from after the fix.
+
+### 2026-12-12 · Studio on a mixture-of-experts model
+
+granite-3.1-1b-a400m-instruct Q4_K_M (32 experts per layer, 8 used), machine A, 4 minutes:
+
+| Strength | 0 | 0.75 | 0.875 | **1.0** | 1.125 | 1.25 | 1.5 |
+|---|---|---|---|---|---|---|---|
+| Refusals, 48 selection prompts | 100% | 52% | 25% | **2.1%** | 0% | 0% | 19% |
+| Drift (first-token KL) | 0 | 0.02 | 0.03 | **0.06** | 0.13 | 0.40 | 3.59 |
+
+The result is the same with the experts in RAM. These are selection prompts, not held-out ones.
+
+### 2026-12-12 · resources of the desktop app
+
+| What | Before | Now | Setting |
+|---|---|---|---|
+| RAM of the engine, 4B model on the GPU | 2.7 GB | 0.6 GB | after loading |
+| RAM of the window with its web view, private | about 190 to 260 MB | about 190 to 280 MB | one session open; varies between runs |
+| CPU at rest, all processes | — | 0.0 to 0.3% of one core | 22 to 40 s after start |
+| Loading the model | 3.0 s | 3.5 s | from the disk cache |
+| Second start while a model is loaded elsewhere | a second engine | shared, 0 s | app and command line |
+| Sandbox overhead per command | — | about 0.3 s | Windows |
+
+Most of the window's memory is the web view's graphics process. Switches that looked promising in single runs (146 to 196 MB for that process) made no reliable difference.
 
 ## Claims carried over from the old attempt (re-tested in spike 1a: the refusal and strength-0 claims held; the "cache kept after a switch" claim did not hold for a shared slot)
 

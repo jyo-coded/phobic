@@ -13,7 +13,7 @@ export function Download(p: { what: string }) {
   const part = () => (d()?.total ? d()!.done / d()!.total! : 0);
   return (
     <div style="display: grid; gap: 5px">
-      <div class="progress" classList={{ wait: !d() }}><i style={{ width: `${part() * 100}%` }} /></div>
+      <div class="progress" classList={{ wait: !d() }}><i style={{ "--part": part() }} /></div>
       <span class="dim num" style="font-size: 12px">{d()?.total ? `${(d()!.done / 1e9).toFixed(2)} of ${(d()!.total! / 1e9).toFixed(2)} GB` : "Starting…"}</span>
     </div>
   );

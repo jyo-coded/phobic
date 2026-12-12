@@ -1,147 +1,99 @@
-# Architecture (draft 1, 2026-12-11)
+# Architecture
 
-This is the target design. The parts that are still unproven are marked **[spike]** and are decided by the experiments in [plan.md](plan.md). The reasons for each choice are in [decisions.md](decisions.md).
+How the product is built today (2026-12-12). Why it is built this way is in [decisions.md](decisions.md); measurements are in [benchmarks.md](benchmarks.md).
 
-## 1. Shape of the system
+## 1. Shape
 
 ```
- ┌──────────── Desktop app (Tauri 2) ────────────┐   ┌──────── CLI (ratatui + headless) ────────┐
- │ onboarding · chat · mode toggle · models ·     │   │ same features in a terminal; `run` mode   │
- │ studio · Guard history (Burp-style) · approvals│   │ for scripts and CI                        │
- └───────────────────────┬───────────────────────┘   └─────────────────────┬─────────────────────┘
-                         │   JSON-RPC over a local pipe/socket (user-only ACL + token)
- ┌───────────────────────▼──────────────────────────────────────────────────▼─────────────────────┐
- │ Core service (Rust, one per user; started on demand by either client)                          │
- │                                                                                                │
- │  sessions & agent loop ── tool executor ──► POLICY ENGINE ◄── approvals queue ── event log     │
- │        │                       │                 ▲                                              │
- │        │ model calls           │ shell commands  │ every decision                               │
- │        ▼                       ▼                 │                                              │
- │  model gateway            sandbox launcher ──────┘        egress proxy (127.0.0.1, CONNECT +   │
- │  (mode → LoRA scale,      (per-OS backend)                SOCKS5; host policy; optional TLS     │
- │   request log)                  │                         inspection)                           │
- │        │                        │ child processes ────────────► only route out (Level 2)       │
- │  engine supervisor · hardware probe · catalog & fit estimator · downloader · studio orchestrator│
- └────────┬───────────────────────────────────────────────────────────────────────┬──────────────┘
-          │ starts, health-checks, restarts                                        │ runs on demand
- ┌────────▼─────────────────────────────┐                     ┌──────────────────▼──────────────────┐
- │ llama-server (stock, pinned)         │                     │ studio helpers: capture tool (links  │
- │ base GGUF + profile LoRA at scale 0  │                     │ the pinned llama.cpp), adapter writer,│
- │ [later] colibri for large MoE models │                     │ evaluator; optional Oathburn (Python,│
- └──────────────────────────────────────┘                     │ isolated env, separate process)      │
-                                                              └──────────────────────────────────────┘
+ Desktop app (Tauri window, SolidJS interface)        Command line (`agent`)
+        │ typed calls and events                             │ direct calls
+        └──────────────────────┬─────────────────────────────┘
+                               ▼
+ ┌──────────────────────────  hub  ──────────────────────────────────────────────┐
+ │ sessions, one turn at a time, engine life cycle, events for the interface      │
+ │                                                                                │
+ │  agent loop ─► tools ─► guard (policy + your answers) ─► files / commands / web │
+ │     │            │                                          │                  │
+ │     │            └─► changes: both versions, diff, undo     └─► sandbox ─► proxy│
+ │     └─► checks: syntax at once, the project's tests before "done"              │
+ │                                                                                │
+ │  store (SQLite): projects, transcripts, prompts, file versions, decisions      │
+ └───────────┬──────────────────────────────────────────────────┬────────────────┘
+             ▼                                                  ▼
+   llama-server (separate process)                  agent-sandbox (separate program)
+   model + refusal profile at strength 0            holds commands, tests itself
 ```
 
-**Why one core service:**
-- The model in VRAM must be shared. On a 4 GB GPU, a desktop window and a CLI each loading the model is impossible.
-- The guard and its approvals must outlive any single window.
+- The core runs inside the app; there is no background service and no open port except the guard's proxy on 127.0.0.1.
+- The app and the command line work on the same history and share one loaded model (`logs/engine-<pid>.json` tells them about each other).
+- The interface is a mirror: it shows what the core reports and never keeps its own version of the truth. Its types are generated from the Rust code (`cargo test` writes `crates/core/bindings/core.ts`).
 
-**One-shot use:**
-- The CLI can also host the core in-process for `run` jobs when no service is running.
-- That path is for scripts.
-- It never starts a second engine if one is already running.
+## 2. Modules of the core
 
-## 2. Modules
-
-| Module | Responsibility | Built from |
-|---|---|---|
-| `hw` | Consent-gated hardware scan: GPUs and dedicated VRAM (DXGI), NVIDIA free VRAM and compute capability (NVML), CPU features, RAM, free disk, plus llama.cpp's device list | Rust crates (`sysinfo`, `nvml-wrapper`, Windows DXGI via `windows`); llmfit (MIT) evaluated as a reference |
-| `catalog` | Curated model list (task tags, license, tool-call format, tested status) and Hugging Face search. Reads the GGUF header remotely with HTTP range requests; never downloads a model to inspect it | Our code; HF API `expand[]=gguf`; gguf-parser (MIT) as a cross-check |
-| `fit` | Memory plan (weights per device, KV cache at the chosen context and cache type, buffers) and a speed estimate. Recommends model, quantization, context and offload. Calibrated by a 10-second benchmark after install | Our estimator; llama.cpp `--fit` does the final placement |
-| `engine` | Downloads and verifies engines; starts, stops and health-checks them; keeps a model warm between tasks; one engine per model, shared by all clients. Sets `--fit-ctx` to the agent's minimum useful context, because by default `--fit` may cut the context to 4,096 tokens. Passes adapter paths relative to the server's working folder, because `--lora-scaled` splits on every `:` and cannot take `C:\...` paths (found in spike 1a) | Stock llama.cpp releases; colibri later **[spike]** |
-| `gateway` | OpenAI-compatible endpoint for our agent, and optionally other tools. Turns the session's mode into an explicit LoRA scale on every request. Logs requests | Our code |
-| `studio` | Builds behavior profiles in-app (D-014): template rendering, activation capture, directions, candidate adapters, scoring, strength sweep, report card | `studio.rs` + `gguf.rs` (GGUF reader with dequantization verified against gguf-py, LoRA writer) + `tools/capture.exe`; Oathburn as an optional backend later |
-| `job` | Windows Job Objects: every agent command, and the engine, die with their owner (D-015) | `windows-sys` |
-| `agent` | Agent loop, small prompts (target ≤ 2k tokens with tools), native tool calls with a text fallback, context budget and compaction, stable prompt prefix for caching | Our code, informed by pi and mini-swe-agent; vendored Codex `apply_patch` |
-| `guard` | Policy engine, tool gate, sandbox backends, egress proxy, event log, approvals | Our policy code; vendored Codex sandbox and execpolicy pieces (Apache-2.0); `hudsucker` proxy (MIT/Apache) |
-| `service` | Local JSON-RPC (Codex app-server style), single-instance lock, authentication | Our code |
-| `cli` | TUI and headless mode | ratatui |
-| `desktop` | Tauri 2 shell and web UI | Tauri; UI framework chosen in Phase 5 |
+| Module | What it does |
+|---|---|
+| `hub` | The one entry point for both interfaces: sessions, turns, engine loading and unloading, approvals, undo, rewind |
+| `store` | SQLite with full-text search. The transcript you see and the conversation the model sees are stored separately |
+| `agent` | The loop: model → tools → model. Steering, loop breaking, condensing, verification |
+| `tools`, `exec` | The seven tools; running commands with live output, time limit and bounded memory |
+| `changes` | Saves both versions of every changed file, also for changes made by commands; diffs; undo |
+| `syntax`, `checks` | Syntax check after every write (tree-sitter); finding and judging the project's test command |
+| `policy`, `guard`, `proxy` | Rules, questions to you, the record of decisions, and the only way out to the network |
+| `sandbox` | Uses the enforced sandbox of Windows (`agent-sandbox` accounts) or Linux (bubblewrap) |
+| `engine` | Installs, starts and shares llama-server; the refusal switch; external engines |
+| `app`, `hw`, `catalog`, `library`, `gguf` | Hardware scan, memory plan, models and what is inside a model file |
+| `studio`, `profile` | Builds and stores refusal profiles |
 
 ## 3. Key flows
 
-### 3.1 Chat request with a mode
+### A turn
 
-1. The session has a mode: `original` (scale 0) or `unrestricted` (scale = the profile's recommended or strong value).
-2. The gateway sends `"lora":[{"id":0,"scale":s}]` on every request. It never omits the field and never sends an empty list (#28674).
-3. The engine was started with `--lora-scaled adapter.gguf:0.0`. Scale 0 removes the adapter from the compute graph, so `original` costs nothing.
-4. **Cache [spike 1a]:** a change of scale may clear the slot's cache, in which case the next reply re-reads the conversation. There are three ways to soften that:
-   - per-task toggling, which is the default;
-   - one slot per mode;
-   - the RAM prompt cache, so switching back restores from memory.
+1. Your message is saved, and the model's side of the conversation before it, so you can go back to this point.
+2. The engine is loaded if needed. (It usually is already: it starts loading when you start typing.)
+3. The model answers with text or tool calls. Each call goes through the guard; its result goes back to the model.
+4. A written file is checked for syntax errors at once. A command's file changes are found by comparing the project before and after.
+5. When the model says it is done and code changed, the app runs the project's tests. A failure goes back to the model, at most three times.
 
-### 3.2 A tool call
+When the context is three quarters full, old tool output is dropped first, then older turns are replaced by a short record made from the app's own data. No model writes that summary, so it costs no time and can't be wrong about what happened.
+
+### The refusal switch
+
+- A profile is a rank-1 LoRA adapter loaded at strength 0. Every request names its strength explicitly, so sessions with different settings can't affect each other.
+- Strength 0 removes the adapter from the calculation: the answers are bit for bit the original model's.
+- With enough GPU memory each mode has its own cache. Otherwise the conversation is re-read after a switch, and the app does that in the background while you type.
+- Mixture-of-experts models get one adapter row per expert.
+
+### A command
 
 ```
-model proposes tool call ─► policy engine ─► allow ──► execute (sandboxed if it spawns a process)
-                                   │          ask ───► approval card (what, why risky, evidence) ─► user
-                                   └───────── deny ──► model gets a plain refusal reason; event logged
+guard says yes ─► look at the project's files ─► sandbox runs it ─► compare the files ─► result + undo data
+                                                     │
+                                                     └─► network only through the proxy ─► guard judges every site
 ```
 
-- The policy engine checks:
-  - **paths:** whether the target is inside the workspace, matches a sensitive-path list (SSH keys, cloud credentials, browser profiles, password stores, `.env` outside the project), or would change our own config;
-  - **commands:** parsed into argument lists and checked against rules, e.g. download-and-execute, encoded PowerShell, credential stores, persistence (Run keys, scheduled tasks), disabling security, deleting outside the workspace;
-  - **URLs:** non-HTTP schemes, private and loopback addresses, IP literals, data hidden in URLs, and every redirect hop;
-  - **content:** fetched pages and tool output are marked as untrusted input, so instructions inside them are never followed as if the user gave them.
-- A repository's own config (agent instructions, hooks, MCP servers) is never executed before the user trusts that folder. This is the lesson of CVE-2025-59536.
-- An approval prompt that gets no answer defaults to deny.
+## 4. Protection: what holds and what doesn't
 
-### 3.3 Network from a sandboxed process
+| Layer | Holds | Doesn't |
+|---|---|---|
+| Policy (all systems, all modes) | Secrets, system folders, Git's own files, downloads that run at once, weakening security, deleting whole folders (asks) | It judges what a command *says*, not what a program does inside |
+| Sandbox, Windows | Own account; can't open your profile; writes only in the project (capability per project); network filters below the firewall; own desktop and clipboard; can't touch its own controller | Name lookups and pings; reading other projects you opened |
+| Sandbox, Linux | Own view of the files with only the project and developer tools; no network device, only a socket to the guard; own process list; no display | Kernel flaws |
+| Proxy | Every site is judged and logged with its traffic; private addresses refused, also behind names | Contents of encrypted connections |
+| Undo | Both versions of text files up to 512 KB | Ignored files, files that usually hold secrets, changes outside the project |
 
-- **Level 2** (one-time admin setup): the sandbox account's outbound traffic is blocked by the OS, except to our proxy. The proxy sees every connection (host/SNI, port, bytes, timing, owning task) and applies the host policy. With TLS inspection, which is opt-in and uses a local CA, it also sees methods and bodies and can scan for secrets.
-- **Level 1** (no admin): the same proxy is set through environment variables. Tools that ignore them are not covered, and the UI says so.
-
-### 3.4 Building a profile (Quick path)
-
-1. Format the calibration prompts with the model's own chat template.
-2. Capture per-layer activations at the last template tokens with the pinned llama.cpp.
-3. Compute the direction, excluding massive-activation dimensions.
-4. Write candidate adapters from the dequantized weights and self-check that `B·A == −r·rᵀ·W`.
-5. Search layer and position.
-6. Sweep strength.
-7. Produce the report card:
-   - refusal rate on held-out harmful prompts;
-   - over-refusal rate on XSTest;
-   - KL divergence on harmless prompts;
-   - coding pass rate on a large enough set to separate a real change from noise;
-   - a tool-call smoke test.
-
-## 4. What each layer can see and enforce
-
-| Layer | Sees | Can enforce before the side effect? | Gaps (shown to the user) |
-|---|---|---|---|
-| Model API (gateway) | Every prompt and completion; the mode used | Yes for what is sent to a *cloud* model (secret scan) | Nothing about what tools do |
-| Agent tools (core executor) | Every file, shell and fetch call, with full arguments | **Yes**: our code runs the tool only after the decision | Runs inside commands the agent starts are opaque here |
-| OS process and filesystem (sandbox) | What child processes may write; on Level 2 also what they may read and connect to | Yes: the OS blocks it | Windows: DNS goes through a system service (exfiltration channel); WMI-launched processes escape Job Objects; SMB and WSL paths are not covered. Tools using Windows TLS (curl.exe, PowerShell, .NET) need the system certificate store for inspection |
-| Network (egress proxy) | Host/SNI, port, bytes; with TLS inspection also method, URL and body | Yes for proxied traffic; mandatory only on Level 2 | Without TLS inspection, no request bodies. Allowed domains (e.g. GitHub) can still be used to exfiltrate data, so read-only mode is the default when inspection is on |
-| Outside our scope | — | — | Processes the agent did not start; kernel exploits; harmful code the model writes *into* the project (caught only through review, diffs and tests) |
+- The sandbox fails closed: if it was in use for a project and stops working, commands fail instead of running without it.
+- The self-test runs inside the sandbox and reports known limits as limits.
+- **Never** edit the access list of the interactive Windows desktop; see [D-016](decisions.md#d-016--windows-sandbox-own-accounts-network-filters-and-a-write-restricted-token).
 
 ## 5. Our own attack surface
 
-- **Service API:** reachable only through a per-user pipe or socket, plus a token that child processes never receive. On Level 1, sandboxed processes run as the same user, so the token is the real barrier.
-- **llama-server:**
-  - It binds to `127.0.0.1` with a random API key, so web pages can't use the open-CORS default.
-  - Sandboxed processes must not reach its port. `POST /lora-adapters` changes the global adapter strength, and direct access would let injected code use the unrestricted model without the agent.
-  - On Level 2 the firewall rule allows only the proxy port. On Level 1 the API key is the barrier, so the key never enters a child process's environment.
-- **Our own state:** our config, policy files, profiles and logs are on the deny-write list for the agent.
-- **Downloads:** every engine and model download is verified by SHA-256 before use.
+- llama-server listens on 127.0.0.1 with a random key; sandboxed commands can't reach it at all.
+- The app's folder is closed to the sandbox and to other users; the agent's tools may not write there.
+- Links a command creates inside the project are followed before judging a path, so they can't lead a file tool outside.
+- The app itself never runs Git (or any program) in a project on its own: a project's settings could make it run something as you.
+- Model output is drawn from parsed tokens, never as markup. Web addresses are shown before they are opened.
+- Every download is checked against a SHA-256.
 
-## 6. Performance budget (targets, to be measured)
+## 6. Storage
 
-| What | Target |
-|---|---|
-| CLI start, no engine | < 100 ms |
-| Desktop window usable | < 1.5 s |
-| Core service idle RAM | < 50 MB (excluding engine and webview) |
-| Mode toggle | Takes effect on the next request with no reload; first token ≤ 1 s when that mode's cache is warm |
-| Policy decision per tool call | < 2 ms |
-| Proxy added latency per connection | < 5 ms |
-| Agent base prompt including tool definitions | ≤ 2k tokens (the old OpenCode-based prompt was ~8.7k) |
-
-## 7. Storage layout (per user)
-
-- Default model directory: one copy of each model, never duplicated per profile.
-- Profiles: a few MB each.
-- Engines: per backend and per build.
-- Logs: the event log is append-only JSONL with rotation.
-- **Disk check:** the user chooses the location when the default drive is short of space, as on this dev machine (16 GB free).
+Everything is in one folder (`%LOCALAPPDATA%\LocalCodingAgent`, or `home` next to a portable copy): `history.db`, `settings.json`, `library.json`, `models/`, `engines/`, `profiles/`, `logs/`, `sandbox/`. Decisions older than 90 days are deleted; sessions are kept until you delete them.

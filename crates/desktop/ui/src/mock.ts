@@ -176,6 +176,6 @@ const calls: Record<string, (a: any) => any> = {
 
 export async function call(name: string, args: any): Promise<any> {
   const f = calls[name];
-  const r = f ? await f(args) : null;
+  const r = f ? await f(JSON.parse(JSON.stringify(args))) : null;
   return r === undefined ? null : structuredClone(r);
 }

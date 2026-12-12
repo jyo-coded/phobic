@@ -58,9 +58,9 @@ select.field option { background: var(--lifted); color: var(--ink); }
 .twin .prose { font-size: 13.5px; margin: 0; }
 .ask-line { display: flex; gap: 8px; margin-top: 12px; }
 .progress { height: 6px; border-radius: 3px; background: var(--press); overflow: hidden; }
-.progress i { display: block; height: 100%; border-radius: 3px; background: var(--ink); transition: width 300ms var(--ease); }
-.progress.wait i { width: 30% !important; animation: slide 1.3s ease-in-out infinite alternate; }
-@keyframes slide { from { transform: translateX(0); } to { transform: translateX(233%); } }
+.progress i { background: var(--ink); transition: transform 300ms var(--ease); }
+.progress.wait i { animation: slide 1.3s ease-in-out infinite alternate; }
+@keyframes slide { from { transform: translateX(0) scaleX(0.3); } to { transform: translateX(70%) scaleX(0.3); } }
 .steps { margin-top: 16px; display: grid; gap: 4px; }
 .steps > div { display: flex; gap: 11px; align-items: center; min-height: 28px; color: var(--ink-3); }
 .steps > div.now { color: var(--ink); } .steps > div.done { color: var(--ink-2); } .steps > div.done svg.i { color: var(--ok); }

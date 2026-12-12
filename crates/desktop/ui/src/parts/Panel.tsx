@@ -130,7 +130,7 @@ function Details() {
     <div class="facts">
       <section>
         <h4>Context</h4>
-        <div class="big-meter"><i style={{ width: `${part() * 100}%` }} /></div>
+        <div class="big-meter"><i style={{ "--part": part() }} /></div>
         <p class="dim">{limit() ? `${s().meta.context_used.toLocaleString()} of ${limit().toLocaleString()} tokens. Older parts are condensed on their own when it fills up.` : "Measured once the model has read this session."}</p>
         <Show when={part() > 0.15}><button class="btn small" style="margin-top: 9px" disabled={busy()} onClick={() => act("condense", { id: s().meta.id })}><Icon name="fold-vertical" small />Condense now</button></Show>
       </section>

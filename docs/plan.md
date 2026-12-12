@@ -1,28 +1,24 @@
 # Phased plan (draft 1, 2026-12-11; status updated 2026-12-12)
 
-## Status on 2026-12-12
+## Status on 2026-12-12, after the second run
 
 | Phase | State |
 |---|---|
-| 0 Foundations | **Done** |
-| 1a Toggle spike | **Done**: all gates pass; held-out results in [spike-1a.md](../spikes/toggle/reports/spike-1a.md) |
-| 1b Heretic interop | Not started (our own Studio now covers the main path) |
-| 1c Windows guard | **Level 1 built and red-teamed**: policy, approvals, proxy, Job Objects. Level 2 (OS-enforced network) not started: it needs one admin step |
-| 1d Agent harness | **Built**; fixes a failing test suite end to end. The OpenCode baseline comparison is still to run |
-| 1e Big models | Not started (needs ~15 GB free disk) |
-| 2 Core platform | **Done** for Windows: hardware, catalog, verified downloads, engine, toggle, memory plan |
-| 3 Agent + Guard | **Done** at Level 1 |
-| 4 Studio | **Built in Rust**: GGUF reader verified against gguf-py, candidate adapters, scoring, strength sweep; CLI `agent studio` and the desktop Studio panel. Dense models only |
-| 5 Desktop | **Built**: onboarding, chat, toggle, approvals, Guard history, Studio |
-| 6 Breadth | Not started |
+| 1 Spikes | **Done**: toggle, Windows guard with enforcement, agent harness with the OpenCode comparison, expert models |
+| 2 Core platform | **Done**, rebuilt around one `hub` |
+| 3 Agent and guard | **Done** including the enforced sandbox on Windows and Linux |
+| 4 Studio | **Done** for dense and expert models on Windows |
+| 5 Desktop | **Done**: new interface with sessions, diffs, undo, approvals, protection, studio, models |
+| 6 Breadth | Linux command line works; external engines can be connected |
 
-**Next, in order:**
-1. Level 2 network enforcement (sandbox account plus firewall rule, or MXC).
-2. The OpenCode baseline benchmark.
-3. A judged refusal check in the Studio.
-4. MoE support in the Studio.
-5. colibri.
-6. macOS and Linux.
+**Not done, honestly:**
+1. macOS: the code compiles in principle, but nothing has been tested, and there is no enforced sandbox there.
+2. The desktop app on Linux, and the Studio's capture tool for Linux and macOS.
+3. Colibri itself has not been run here; only another llama-server was connected through the same interface.
+4. Models larger than 4B have not been run on this 4 GB laptop by us.
+5. A refusal check judged by a model instead of phrases.
+
+**Next ideas, by value:** a larger test suite for the agent; connecting tools through MCP; an installer with automatic updates and signed binaries; reading other opened projects closed on Windows; licence texts shipped with the app.
 
 Each phase ends with a gate: measured results recorded in [benchmarks.md](benchmarks.md) and a short review. No phase starts on top of an unproven assumption.
 
