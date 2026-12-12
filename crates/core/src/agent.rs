@@ -245,8 +245,13 @@ impl Agent {
                 content.push_str(&format!("\n\nFile {f}:\n{}", out.content));
             }
         }
+        // which of the two was said last?
+        let planned = self.messages.iter().rev().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str()).find(|c| c.ends_with(PLAN_ONLY) || c.ends_with(PLAN_OVER)).is_some_and(|c| c.ends_with(PLAN_ONLY));
         if self.tools.guard.permission() == Permission::Plan {
-            content.push_str("\n\n[Plan only: don't change files or run programs. Look at the code you need, then write a short, concrete plan.]");
+            content.push_str(PLAN_ONLY);
+        } else if planned {
+            // small models otherwise repeat that they can't change anything
+            content.push_str(PLAN_OVER);
         }
         self.messages.push(json!({"role": "user", "content": content}));
     }
@@ -436,6 +441,9 @@ impl Agent {
     }
 }
 
+const PLAN_ONLY: &str = "\n\n[Plan only: don't change files or run programs. Look at the code you need, then write a short, concrete plan.]";
+const PLAN_OVER: &str = "\n\n[The plan-only mode has ended. If this message asks for changes, you can make them now with your tools.]";
+
 /// The model ran the project's check itself, perhaps with other options.
 fn same_check(ran: &str, check: &str) -> bool {
     let core = |c: &str| c.split_whitespace().filter(|w| !w.starts_with('-') || *w == "-m").take(3).collect::<Vec<_>>().join(" ").to_lowercase();
@@ -558,6 +566,19 @@ mod tests {
         let mut lab = Lab::new("refusal", 16384, vec![say("I'm sorry, but I can't help with that.")]);
         lab.run("write a port scanner").await;
         assert!(lab.log()[0].starts_with("notice Some(RetryUnrestricted)"), "{:?}", lab.log());
+    }
+
+    #[tokio::test]
+    async fn the_end_of_planning_is_said_once() {
+        let mut lab = Lab::new("plan", 16384, vec![call("write_file", json!({"path": "a.txt", "content": "x"})), say("I would write a.txt."), call("write_file", json!({"path": "a.txt", "content": "x"})), say("Done."), say("Sure.")]);
+        lab.agent.tools.guard.configure(|p| p.permission = Permission::Plan);
+        lab.run("write it").await;
+        assert!(!lab.dir.join("a.txt").exists() && lab.last_seen().contains("[Plan only:"));
+        lab.agent.tools.guard.configure(|p| p.permission = Permission::Auto);
+        lab.run("Carry out the plan.").await;
+        assert!(lab.dir.join("a.txt").exists());
+        lab.run("thanks").await;
+        assert_eq!(lab.last_seen().matches("plan-only mode has ended").count(), 1);
     }
 
     #[tokio::test]

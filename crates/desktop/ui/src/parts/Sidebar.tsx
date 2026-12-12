@@ -9,8 +9,9 @@ export function sessionMenu(s: C.SessionMeta, rename: () => void): MenuItem[] {
     { label: "Rename", icon: "pencil", run: rename },
     { label: s.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => void act("update_session", { id: s.id, pinned: !s.pinned }) },
     { label: s.archived ? "Move back to the list" : "Archive", icon: "archive", run: async () => {
-      await act("update_session", { id: s.id, archived: !s.archived });
-      if (!s.archived) toast("Archived.", { action: { label: "Undo", run: () => void act("update_session", { id: s.id, archived: false }) } });
+      const was = s.archived; // `s` follows the core, so it may have changed by the time the call returns
+      await act("update_session", { id: s.id, archived: !was });
+      if (!was) toast("Archived.", { action: { label: "Undo", run: () => void act("update_session", { id: s.id, archived: false }) } });
     } },
     "line",
     { label: "Delete", icon: "trash-2", bad: true, run: async () => {

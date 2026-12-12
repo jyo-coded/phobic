@@ -597,6 +597,8 @@ mod closing {
     }
 }
 
+const _: () = assert!(!tauri::is_dev(), "the interface must come from inside the program: keep the feature custom-protocol");
+
 fn main() {
     closing::wait_for_previous();
     tauri::Builder::default()

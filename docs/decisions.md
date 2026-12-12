@@ -312,3 +312,11 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
   - Closing while the model was loading took as long as loading.
   - Starting the app again during that time reached the closing one, and nothing opened.
 - **Decision:** Closing saves first, doesn't wait for a loading engine (it can't outlive the app), ends the process itself if the normal way fails, and hands a new start over to a new process.
+
+## D-025 · The interface always comes from inside the program
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:** A plain `cargo build` leaves Tauri in development mode, where the window loads its interface from a development server. That server was running during development, so the app seemed fine; without it, it showed an error page.
+- **Decision:** The production mode is fixed in `Cargo.toml`, the server's address is gone from the configuration, and the app doesn't compile without the production mode. The interface is developed in a browser against a simulated core instead.
+- **Lesson:** Test what is shipped, with every development tool switched off. Doing that also revealed a race and a weak instruction to the model that development mode had hidden.

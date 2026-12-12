@@ -4,8 +4,7 @@
   "version": "0.2.0",
   "identifier": "dev.local-coding-agent.desktop",
   "build": {
-    "frontendDist": "ui/dist",
-    "devUrl": "http://localhost:5178"
+    "frontendDist": "ui/dist"
   },
   "app": {
     "withGlobalTauri": false,

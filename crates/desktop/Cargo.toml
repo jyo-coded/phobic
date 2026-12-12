@@ -17,7 +17,9 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tauri = { version = "2", features = [] }
+# custom-protocol: the interface comes from inside the program. Without it the app would load it from a development
+# server, and show an error page on every computer that doesn't run one.
+tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 

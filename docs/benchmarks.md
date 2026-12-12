@@ -135,6 +135,7 @@ Ubuntu 24.04 in WSL, 7.5 GB of RAM, Qwen3-4B-Instruct-2507 Q4_K_M on the process
 |---|---|---|---|
 | RAM of the engine, 4B model on the GPU | 2.7 GB | 0.6 GB | after loading |
 | RAM of the window with its web view, private | about 190 to 260 MB | about 190 to 280 MB | one session open; varies between runs |
+| The same in the finished build, at rest | — | 108 MB | measured on an invisible desktop, where less is drawn; not repeated with a visible window |
 | CPU at rest, all processes | — | 0.0 to 0.3% of one core | 22 to 40 s after start |
 | Loading the model | 3.0 s | 3.5 s | from the disk cache |
 | Second start while a model is loaded elsewhere | a second engine | shared, 0 s | app and command line |
