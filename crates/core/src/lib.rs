@@ -12,6 +12,7 @@ pub mod app;
 pub mod catalog;
 pub mod download;
 pub mod engine;
+pub mod exec;
 pub mod gguf;
 pub mod guard;
 pub mod hw;

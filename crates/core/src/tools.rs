@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::exec;
 use crate::guard::{truncate, Guard};
 use crate::policy::{is_private_ip, normalize, Action, Verdict};
 
@@ -28,6 +29,10 @@ pub struct Tools {
     pub guard: Arc<Guard>,
     /// Proxy environment for commands
     pub proxy_env: Vec<(String, String)>,
+    pub containment: exec::Containment,
+    pub allow_local: bool,
+    /// Receives a command's output while it runs
+    pub on_output: exec::OnOutput,
 }
 
 /// OpenAI-style tool definitions. Kept short: on a small model every token of these is re-read each turn.
@@ -147,46 +152,29 @@ impl Tools {
     }
 
     async fn run_command(&self, command: &str, timeout_s: u64) -> ToolOutput {
-        let mut cmd = if cfg!(windows) {
-            let mut c = tokio::process::Command::new("powershell.exe");
-            c.args(["-NoProfile", "-NonInteractive", "-Command", &format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; {command}")]);
-            c
-        } else {
-            let mut c = tokio::process::Command::new("sh");
-            c.args(["-c", command]);
-            c
+        let req = exec::Request {
+            command,
+            project: &self.workspace,
+            env: &self.proxy_env,
+            timeout: Duration::from_secs(timeout_s),
+            containment: &self.containment,
+            allow_local: self.allow_local,
         };
-        cmd.current_dir(&self.workspace).envs(self.proxy_env.iter().cloned()).stdin(std::process::Stdio::null()).kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
-        let child = match cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
-            Ok(c) => c,
-            Err(e) => return err(format!("Could not start the shell: {e}")),
-        };
-        let pid = child.id();
-        // the whole process tree lives in a job: when this function returns (or times out), anything left is killed
-        let job = crate::job::Job::new();
-        if let (Some(j), Some(p)) = (&job, pid) {
-            j.assign(p);
-        }
-        match tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output()).await {
-            Ok(Ok(out)) => {
-                let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                if !stderr.trim().is_empty() {
-                    text.push_str("\n[stderr]\n");
-                    text.push_str(&stderr);
+        match exec::run(req, self.on_output.clone()).await {
+            Err(e) => err(format!("{e:#}")),
+            Ok(o) => {
+                let body = head_tail(&exec::strip_ansi(&o.output), 7000);
+                if o.timed_out {
+                    return err(format!("The command was stopped after {timeout_s} seconds. Its output until then:\n{body}"));
                 }
-                let code = out.status.code().unwrap_or(-1);
-                let body = head_tail(&text, 7000);
-                ToolOutput { ok: code == 0, blocked: false, content: format!("exit code {code}\n{body}") }
-            }
-            Ok(Err(e)) => err(format!("The command failed to run: {e}")),
-            Err(_) => {
-                if let (Some(pid), true) = (pid, cfg!(windows)) {
-                    let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
-                }
-                err(format!("The command was stopped after {timeout_s} seconds."))
+                let code = o.code.unwrap_or(-1);
+                let hint = match o.blocked {
+                    Some(exec::Blocked::Local) => "\n[The sandbox does not let commands reach programs on this computer, such as servers or databases. The user can allow it for this project.]",
+                    Some(exec::Blocked::Network) => "\n[The sandbox blocks direct connections. Only programs that use the proxy settings (HTTP_PROXY, HTTPS_PROXY) can reach the internet.]",
+                    Some(exec::Blocked::Files) => "\n[The sandbox only lets commands change files inside the project folder.]",
+                    None => "",
+                };
+                ToolOutput { ok: code == 0, blocked: false, content: format!("exit code {code}\n{body}{hint}") }
             }
         }
     }

@@ -3,7 +3,7 @@
 //! can't outlive the app.
 //!
 //! Not a security boundary: processes created through WMI (Win32_Process.Create) are not added to the job, and a
-//! child can start grandchildren in the instant before it is assigned. The OS sandbox (Level 2) covers that.
+//! child can start grandchildren in the instant before it is assigned. The OS sandbox is the boundary.
 
 #[cfg(windows)]
 mod imp {
@@ -82,6 +82,39 @@ mod imp {
 }
 
 pub use imp::Job;
+
+/// A started command with everything it starts. Dropping it stops all of them.
+pub struct Tree {
+    #[cfg(windows)]
+    _job: Option<Job>,
+    #[cfg(not(windows))]
+    group: Option<u32>,
+}
+
+impl Tree {
+    /// `pid`: the command, started in a process group of its own on Unix.
+    pub fn of(pid: Option<u32>) -> Tree {
+        #[cfg(windows)]
+        {
+            let job = Job::new();
+            if let (Some(j), Some(p)) = (&job, pid) {
+                j.assign(p);
+            }
+            Tree { _job: job }
+        }
+        #[cfg(not(windows))]
+        Tree { group: pid }
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        if let Some(g) = self.group {
+            let _ = std::process::Command::new("kill").args(["-KILL", "--", &format!("-{g}")]).stderr(std::process::Stdio::null()).status();
+        }
+    }
+}
 
 #[cfg(all(test, windows))]
 mod tests {

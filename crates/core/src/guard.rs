@@ -101,8 +101,10 @@ impl Guard {
         *self.mode_label.write().unwrap() = label.to_string();
     }
 
-    pub fn set_workspace(&self, dir: std::path::PathBuf) {
-        self.policy.write().unwrap().workspace = dir;
+    pub fn set_workspace(&self, dir: std::path::PathBuf, contained: bool) {
+        let mut p = self.policy.write().unwrap();
+        p.workspace = dir;
+        p.contained = contained;
     }
 
     pub fn history(&self) -> Vec<GuardEvent> {

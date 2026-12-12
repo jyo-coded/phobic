@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::engine::{Engine, Mode, ToolCall};
+use crate::exec;
 use crate::guard::{truncate, Guard};
+use crate::policy;
 use crate::tools::{self, Tools};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,10 +94,12 @@ pub fn repair_messages(messages: &mut Vec<Value>) {
 
 impl Agent {
     pub fn new(engine: Arc<Engine>, guard: Arc<Guard>, workspace: PathBuf, proxy_env: Vec<(String, String)>, mode: Mode) -> Agent {
-        guard.set_workspace(workspace.clone());
+        let workspace = policy::plain(std::fs::canonicalize(&workspace).unwrap_or(workspace));
+        let containment = exec::Containment::for_project(&workspace);
+        guard.set_workspace(workspace.clone(), containment.enforced());
         guard.set_mode(mode.is_unrestricted(), &mode.label());
         let messages = vec![json!({"role": "system", "content": system_prompt(&workspace)})];
-        Agent { engine, guard: guard.clone(), tools: Tools { workspace, guard, proxy_env }, mode, messages, max_steps: 30 }
+        Agent { engine, guard: guard.clone(), tools: Tools { workspace, guard, proxy_env, containment, allow_local: false, on_output: Arc::new(|_| {}) }, mode, messages, max_steps: 30 }
     }
 
     pub fn set_mode(&mut self, mode: Mode) {

@@ -74,8 +74,17 @@ mod other {
     pub fn status() -> Status {
         Status { reason: "Not available on this system yet.".into(), ..Default::default() }
     }
+    pub fn check() -> Result<()> {
+        bail!("Not available on this system yet.")
+    }
     pub fn ready() -> bool {
         false
+    }
+    pub fn open_project(_: &Path) -> Result<()> {
+        check()
+    }
+    pub fn command(_: &str, _: &Path, _: &[(String, String)], _: bool) -> Result<(tokio::process::Command, Vec<u8>)> {
+        check().map(|_| unreachable!())
     }
 }
 

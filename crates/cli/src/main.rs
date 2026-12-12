@@ -146,7 +146,7 @@ async fn protect(what: &str) -> Result<()> {
         }
         "test" => {
             let dir = std::env::current_dir()?;
-            let guard = guard::Guard::new(agentcore::policy::Policy { workspace: dir.clone(), app_home: agentcore::paths::home(), unrestricted: false, allowed_hosts: Default::default(), blocked_hosts: Default::default() });
+            let guard = guard::Guard::new(agentcore::policy::Policy { workspace: dir.clone(), app_home: agentcore::paths::home(), ..Default::default() });
             let proxy = agentcore::proxy::start(guard).await?;
             for p in sandbox::self_test(proxy.port).await? {
                 let mark = match (p.pass, p.known_limit) { (true, _) => format!("{GREEN}✓{RESET}"), (_, true) => format!("{YELLOW}!{RESET}"), _ => format!("{RED}✗{RESET}") };

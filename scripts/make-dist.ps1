@@ -12,14 +12,15 @@ $dist = Join-Path $root 'dist'
 
 if (-not $NoBuild) {
     Push-Location $root
-    cargo build --release -p agent-cli -p agent-desktop
+    cargo build --release -p agent-cli -p agent-desktop -p agent-sandbox
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     Pop-Location
 }
 
-New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
+New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\tools", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
 Copy-Item "$root\target\release\agent.exe", "$root\target\release\agent-desktop.exe" $dist -Force
 Copy-Item "$root\assets\profiles\*" "$dist\profiles\" -Force
+Copy-Item "$root\target\release\agent-sandbox.exe" "$dist\tools\" -Force
 # The Studio's activation-capture tool (built by spikes\toggle\capture\build.py against the pinned engine's DLLs)
 if (Test-Path "$root\.dev\build\capture.exe") {
     New-Item -ItemType Directory -Force "$dist\tools" | Out-Null

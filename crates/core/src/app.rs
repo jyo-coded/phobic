@@ -185,9 +185,9 @@ pub async fn start_session(approver: Option<Approver>, workspace: PathBuf) -> Re
     let guard = Guard::new(Policy {
         workspace,
         app_home: paths::home(),
-        unrestricted: false,
         allowed_hosts: settings.allowed_hosts.iter().map(|h| h.to_lowercase()).collect(),
         blocked_hosts: settings.blocked_hosts.iter().map(|h| h.to_lowercase()).collect(),
+        ..Default::default()
     });
     if let Some(a) = approver {
         guard.set_approver(a);

@@ -18,6 +18,9 @@ pub struct Settings {
     /// Hosts the user chose to always block.
     #[serde(default)]
     pub blocked_hosts: Vec<String>,
+    /// The user switched the OS-enforced sandbox off (it is used whenever it is set up).
+    #[serde(default)]
+    pub sandbox_off: bool,
     /// Context size override in tokens (0 = automatic).
     #[serde(default)]
     pub context: u32,
