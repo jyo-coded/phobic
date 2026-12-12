@@ -4,3 +4,6 @@
 *.png binary
 *.ico binary
 *.gguf binary
+
+# taken over byte for byte
+packages/eye/fonts/* -text
