@@ -2,6 +2,7 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { act, app, dismiss, toast } from "../state";
+import { lifting } from "./beat";
 import { Icon, type IconName } from "./Icon";
 
 export function IconButton(p: { icon: IconName; label: string; onClick?: (e: MouseEvent) => void; small?: boolean; on?: boolean; disabled?: boolean; class?: string }) {
@@ -106,7 +107,7 @@ export function CopyButton(p: { text: () => string; label?: string }) {
   );
 }
 
-export const Pulse = () => <span class="pulse" aria-hidden="true"><i /><i /><i /></span>;
+export const Pulse = () => <span class="pulse" aria-hidden="true"><i ref={lifting(0)} /><i ref={lifting(12)} /><i ref={lifting(6)} /></span>;
 
 // -------------------------------------------------------------------- questions
 

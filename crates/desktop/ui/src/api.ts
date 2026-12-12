@@ -59,6 +59,9 @@ type Calls = {
   sandbox_status: [{}, C.SandboxStatus];
   sandbox_test: [{}, Probe[]];
   usage: [{}, { app_mb: number; engine_mb: number }];
+  packages: [{}, C.Package[]];
+  install_package: [{ id: string }, void];
+  remove_package: [{ id: string }, void];
 };
 
 export type Launch = { project: string | null; task: string | null };
@@ -70,9 +73,17 @@ export type CallResult<K extends CallName> = Calls[K][1];
 
 const simulated = import.meta.env.DEV && !inApp ? import("./mock") : null;
 
+/** Work that takes a while. Optional extras are told when it begins and how it ends. */
+export type Job = "build_profile" | "compare" | "install_engine" | "install_model" | "hub_install" | "sandbox_test";
+const jobs = new Set<string>(["build_profile", "compare", "install_engine", "install_model", "hub_install", "sandbox_test"] satisfies Job[]);
+export const jobWatch: { tell?: (job: Job, state: "running" | "ok" | "failed" | "cancelled") => void } = {};
+
 export async function call<K extends CallName>(name: K, args?: Calls[K][0]): Promise<Calls[K][1]> {
-  if (simulated) return (await simulated).call(name, (args ?? {}) as any) as any;
-  return invoke(name, args as any);
+  const run = async () => (simulated ? (await simulated).call(name, (args ?? {}) as any) : invoke(name, args as any)) as Promise<Calls[K][1]>;
+  if (!jobs.has(name)) return run();
+  const job = name as Job;
+  jobWatch.tell?.(job, "running");
+  return run().then((r) => (jobWatch.tell?.(job, "ok"), r), (e) => { jobWatch.tell?.(job, String(e) === "Cancelled." ? "cancelled" : "failed"); throw e; });
 }
 
 export function on<K extends keyof Events>(name: K, f: (e: Events[K]) => void): void {

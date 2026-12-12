@@ -2,20 +2,25 @@
 //! the interface; there is no separate server and no open port except the guard's proxy.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
 
+use std::borrow::Cow;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use agentcore::changes::{Diff, FileChange, UndoResult};
 use agentcore::guard::{Answer, GuardEvent};
 use agentcore::hub::{Hub, Overview, SessionView, UiEvent};
 use agentcore::hw::Hardware;
 use agentcore::library::{self, HubFile, HubRepo, LibraryModel};
+use agentcore::packages::{Package, Shelf};
 use agentcore::policy::Permission;
 use agentcore::settings::Settings;
 use agentcore::store::{Hit, Project, SessionMeta};
-use agentcore::{app, catalog, proxy, sandbox, studio, Mode};
+use agentcore::{app, catalog, paths, proxy, sandbox, studio, Mode};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::utils::assets::AssetKey;
+use tauri::{AppHandle, Assets, Emitter, Manager, State, Wry};
 use tokio::sync::{oneshot, OnceCell};
 
 #[cfg(windows)]
@@ -153,6 +158,11 @@ fn purposes() -> Vec<(String, String)> {
 async fn save_settings(app: AppHandle, core: State<'_, Core>, settings: Settings) -> Res<()> {
     let before = Settings::load();
     settings.save().map_err(e)?;
+    // the look is the interface's own business: a switch there must not touch a running agent
+    let plain = |s: &Settings| serde_json::to_string(&Settings { effects: Default::default(), ..s.clone() }).unwrap_or_default();
+    if plain(&before) == plain(&settings) {
+        return Ok(());
+    }
     let hub = core.hub(&app).await?;
     hub.settings_changed().await;
     if before.sandbox_off != settings.sandbox_off {
@@ -359,6 +369,47 @@ async fn choose_model(app: AppHandle, core: State<'_, Core>, id: String) -> Res<
 #[tauri::command]
 async fn install_engine(app: AppHandle) -> Res<()> {
     app::install_engine(&progress(&app, "engine")).await.map_err(e)
+}
+
+/// Optional packages. Installed ones are served from the same place as the app's own interface, under /extra/, so the
+/// strict rules for scripts there (tauri.conf.json, csp) need no exception.
+static SHELF: LazyLock<Shelf> = LazyLock::new(|| {
+    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
+    Shelf::new(include_str!("../ui/pack/index.json"), paths::home().join("packages"), vec![exe.join("packages"), exe.join("../../crates/desktop/ui/pack")])
+});
+static OWN: OnceLock<Box<dyn Assets<Wry>>> = OnceLock::new();
+struct WithPackages;
+impl Assets<Wry> for WithPackages {
+    fn setup(&self, app: &tauri::App) {
+        OWN.get().unwrap().setup(app)
+    }
+    fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        match key.as_ref().strip_prefix("/extra/") {
+            Some(path) => SHELF.file(path).map(Cow::Owned),
+            None => OWN.get().unwrap().get(key),
+        }
+    }
+    fn iter(&self) -> Box<tauri::utils::assets::AssetsIter<'_>> {
+        OWN.get().unwrap().iter()
+    }
+    fn csp_hashes(&self, html: &AssetKey) -> Box<dyn Iterator<Item = tauri::utils::assets::CspHash<'_>> + '_> {
+        OWN.get().unwrap().csp_hashes(html)
+    }
+}
+
+#[tauri::command]
+fn packages() -> Vec<Package> {
+    SHELF.list()
+}
+
+#[tauri::command]
+async fn install_package(app: AppHandle, id: String) -> Res<()> {
+    SHELF.install(&id, &progress(&app, &id)).await.map_err(e)
+}
+
+#[tauri::command]
+fn remove_package(id: String) -> Res<()> {
+    SHELF.remove(&id).map_err(e)
 }
 
 #[tauri::command]
@@ -599,8 +650,25 @@ mod closing {
 
 const _: () = assert!(!tauri::is_dev(), "the interface must come from inside the program: keep the feature custom-protocol");
 
+/// A minimized window has nothing to draw, but the web view isn't told: without this the page went on at the full rate of
+/// the screen. Only the drawing rests; what the agent does goes on and is there when the window comes back.
+#[cfg(windows)]
+fn rest_while_minimized(window: &tauri::Window) {
+    static RESTS: AtomicBool = AtomicBool::new(false);
+    let rests = window.is_minimized().unwrap_or(false);
+    if RESTS.swap(rests, Ordering::Relaxed) != rests {
+        if let Some(w) = window.get_webview_window("main") {
+            let _ = w.with_webview(move |v| unsafe {
+                let _ = v.controller().SetIsVisible(!rests);
+            });
+        }
+    }
+}
+
 fn main() {
     closing::wait_for_previous();
+    let mut context = tauri::generate_context!();
+    let _ = OWN.set(context.set_assets(Box::new(WithPackages)));
     tauri::Builder::default()
         // one window per installation: starting the app again brings the open one forward (and opens the folder given)
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -622,7 +690,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             overview, launch_args, ready, purposes, save_settings, reveal, open_link, open_project, update_project, remove_project, create_session, view, update_session, delete_session, search, find_files, send, stop, answer, set_mode, set_permission,
             condense, rewind, changes, diff, undo, events, wake, unload, hardware, models, choose_model, install_engine, install_model, remove_model, add_model_file, hub_search, hub_files, hub_install, cancel, build_profile, compare,
-            sandbox_setup, sandbox_remove, sandbox_status, sandbox_test, usage
+            sandbox_setup, sandbox_remove, sandbox_status, sandbox_test, usage, packages, install_package, remove_package
         ])
         .setup(|app| {
             #[cfg(windows)]
@@ -632,6 +700,10 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)) {
+                rest_while_minimized(window);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // save what a running session has done and free the GPU before the app goes away
                 let app = window.app_handle().clone();
@@ -644,6 +716,6 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to start the app window");
 }

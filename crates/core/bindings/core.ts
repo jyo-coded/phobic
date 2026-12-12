@@ -43,6 +43,43 @@ old: number | null, new: number | null,
  */
 parts: Array<[boolean, string]>, };
 
+/**
+ * What is switched on of the optional package "eye". Nothing of it is loaded unless it is installed and `on`.
+ */
+export type Effects = { on: boolean, 
+/**
+ * Terminal look: font, colours, prompt
+ */
+theme: boolean, 
+/**
+ * Status line under the main frame
+ */
+line: boolean, eye: boolean, 
+/**
+ * It reads your request when it arrives
+ */
+scan: boolean, 
+/**
+ * It follows the answer and the running step
+ */
+track: boolean, 
+/**
+ * It blinks, glances, follows the pointer and dozes off
+ */
+idle: boolean, 
+/**
+ * New words settle out of loose characters
+ */
+reveal: boolean, 
+/**
+ * Poses instead of movements
+ */
+calm: boolean, 
+/**
+ * Size of the eye: 1 small, 2 medium, 3 large
+ */
+size: number, };
+
 export type EngineState = { "state": "off" } | { "state": "loading", model: string, } | { "state": "ready", model: string, placement: Placement, context: number, slots: number, seconds: number, note: string, external: boolean, } | { "state": "failed", error: string, };
 
 /**
@@ -176,6 +213,16 @@ export type Mode = { "kind": "original" } | { "kind": "unrestricted", "strength"
 export type Offer = "retry_unrestricted" | "retry_stronger" | "allow_local" | "continue";
 
 export type Overview = { status: Status, settings: Settings, projects: Array<Project>, sessions: Array<SessionMeta>, states: Array<[string, RunState]>, engine: EngineState, sandbox: SandboxStatus, approvals: Array<ApprovalRequest>, };
+
+export type Package = { id: string, name: string, version: string, about: string, 
+/**
+ * The one file it consists of
+ */
+file: string, size: number, sha256: string, 
+/**
+ * Where it is downloaded from. Empty: it comes beside the app
+ */
+url: string, installed: boolean, };
 
 /**
  * How much the agent may do without asking. Chosen per session; the rules that protect secrets, the system and the
@@ -329,7 +376,11 @@ theme: string,
 /**
  * Context size override in tokens (0 = automatic).
  */
-context: number, };
+context: number, 
+/**
+ * The optional package "eye"
+ */
+effects: Effects, };
 
 export type Status = { home: string, engine_installed: boolean, purpose: string | null, hardware_consent: boolean, model: string | null, model_name: string | null, model_installed: boolean, profile: Profile | null, 
 /**

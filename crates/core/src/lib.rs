@@ -5,6 +5,7 @@
 //! - models: `gguf`, `catalog`, `library`, `download`, `engine` (with the refusal switch), `profile`, `studio`
 //! - protection, active in every mode: `policy`, `guard`, `proxy`
 //! - work: `tools`, `changes` (diffs, undo), `syntax`, `checks`, `agent` (the loop)
+//! - `packages`: optional looks and companions for the desktop app
 //! - `store` (history) and `hub`, the one entry point both the desktop app and the command line use
 
 pub mod agent;
@@ -21,6 +22,7 @@ pub mod hub;
 pub mod hw;
 pub mod job;
 pub mod library;
+pub mod packages;
 pub mod paths;
 pub mod policy;
 pub mod profile;

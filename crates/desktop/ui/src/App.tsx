@@ -1,5 +1,5 @@
 import type * as C from "@core";
-import { createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, type Component, type JSX } from "solid-js";
 import { inApp, on } from "./api";
 import { Composer } from "./parts/Composer";
 import { ago, Dialogs, IconButton, MenuButton } from "./parts/controls";
@@ -7,14 +7,24 @@ import { Icon, type IconName } from "./parts/Icon";
 import { Panel } from "./parts/Panel";
 import { sessionMenu, Sidebar, toggleSide } from "./parts/Sidebar";
 import { Transcript } from "./parts/Transcript";
-import { act, app, busy, fill, isOff, newSession, openSession, palette, pickProject, set, setPalette, type Page } from "./state";
+import { extra, stage } from "./extra";
+import { act, app, busy, fill, isOff, newSession, openSession, palette, pickProject, saveSettings, set, setPalette, type Page } from "./state";
 
-// pages are loaded when they are first opened
-const Protection = lazy(() => import("./pages/Protection").then((m) => ({ default: m.Protection })));
-const Studio = lazy(() => import("./pages/Studio").then((m) => ({ default: m.Studio })));
-const Models = lazy(() => import("./pages/Models").then((m) => ({ default: m.Models })));
-const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
-const Setup = lazy(() => import("./pages/Setup").then((m) => ({ default: m.Setup })));
+// Pages are loaded when they are first opened. There is no Suspense in this app on purpose: whenever any part inside it
+// loads something (the colours of a code block, a diff), it takes everything off the page and puts it back, and the
+// scroll position, the selection and the focus are gone.
+const pages: Partial<Record<Page, () => Promise<Component>>> = {
+  protection: () => import("./pages/Protection").then((m) => m.Protection),
+  studio: () => import("./pages/Studio").then((m) => m.Studio),
+  models: () => import("./pages/Models").then((m) => m.Models),
+  settings: () => import("./pages/Settings").then((m) => m.Settings),
+  setup: () => import("./pages/Setup").then((m) => m.Setup),
+};
+
+function Loaded() {
+  const [page] = createResource(() => app.page, (p) => pages[p]?.());
+  return <Show when={page()} keyed fallback={<div class="page" />}>{(Page) => <Page />}</Show>;
+}
 
 const win = () => import("@tauri-apps/api/window").then((w) => w.getCurrentWindow());
 
@@ -146,13 +156,15 @@ function Palette() {
     { icon: "box", label: "Models", run: () => set("page", "models") },
     { icon: "settings", label: "Settings", where: "Ctrl ,", run: () => set("page", "settings") },
     { icon: "moon", label: "Unload the model and free the GPU", run: () => void act("unload") },
+    extra() ? { icon: "eye", label: "Turn the eye and its look off", run: () => void saveSettings({ effects: { ...app.settings.effects, on: false } }) } : { icon: "eye", label: "The eye and the terminal look", run: () => set("page", "settings") },
   ];
   const mark = (t: string) => t.split("\u0001").map((piece, i) => { if (!i) return piece; const [hot, rest] = piece.split("\u0002"); return <><b>{hot}</b>{rest}</>; });
   const groups = createMemo<[string, Hit[]][]>(() => {
     const w = words().trim().toLowerCase();
     const c = commands.filter((x) => x.label.toLowerCase().includes(w));
     if (!w) return [["Recent sessions", app.sessions.filter((s) => s.turns && !s.archived).slice(0, 6).map((s) => ({ icon: "message-square", label: s.title, where: ago(s.updated), run: () => void openSession(s.id) }))], ["Go to", c]];
-    return [["Sessions", found().map((h) => ({ icon: h.item ? "text-search" : "message-square", label: h.title || "Untitled", snip: h.item ? mark(h.snippet.replace(/\s+/g, " ")) : undefined, where: `${h.project}, ${ago(h.at)}`, run: () => void openSession(h.session, h.item || undefined) }))], ["Go to", c]];
+    const hits: [string, Hit[]] = ["Sessions", found().map((h) => ({ icon: h.item ? "text-search" : "message-square", label: h.title || "Untitled", snip: h.item ? mark(h.snippet.replace(/\s+/g, " ")) : undefined, where: `${h.project}, ${ago(h.at)}`, run: () => void openSession(h.session, h.item || undefined) }))];
+    return c.some((x) => x.label.toLowerCase().startsWith(w)) ? [["Go to", c], hits] : [hits, ["Go to", c]]; // a command typed by its name comes first
   });
   const flat = () => groups().flatMap(([, l]) => l);
   const typed = async (t: string) => {
@@ -221,17 +233,12 @@ export function App() {
         <div class="right">
           <Bar />
           <main class="sheet">
-            <Suspense fallback={<div class="page" />}>
-              <Switch>
-                <Match when={app.page === "setup"}><Setup /></Match>
-                <Match when={app.page === "protection"}><Protection /></Match>
-                <Match when={app.page === "studio"}><Studio /></Match>
-                <Match when={app.page === "models"}><Models /></Match>
-                <Match when={app.page === "settings"}><Settings /></Match>
-                <Match when={app.open}><Session /><Show when={app.panel}><Panel /></Show></Match>
-                <Match when={!app.open}><NoSession /></Match>
-              </Switch>
-            </Suspense>
+            <div class="stage" ref={stage} aria-hidden="true" />
+            <Switch>
+              <Match when={app.page !== "session"}><Loaded /></Match>
+              <Match when={app.open}><Session /><Show when={app.panel}><Panel /></Show></Match>
+              <Match when={!app.open}><NoSession /></Match>
+            </Switch>
           </main>
         </div>
       </div>

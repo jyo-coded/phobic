@@ -145,6 +145,26 @@ Ubuntu 24.04 in WSL, 7.5 GB of RAM, Qwen3-4B-Instruct-2507 Q4_K_M on the process
 | Closing the app while the model loads | 4.7 s | 0.9 s | |
 | Closing with a loaded model | 0.1 s | 0.1 s | |
 
+#### The interface while an answer is written, and the eye
+
+Same 4B model, stories of 500 to 700 words, window visible to the web view, 144 Hz screen. CPU of all the window's processes over 7 s, in percent of **one** core (this processor has 16 logical ones); three runs each, off and on in turn.
+
+| State | Before, without the eye | Before, with the eye | Now, without | Now, with the eye |
+|---|---|---|---|---|
+| An answer is written | 64 to 73% | 123% | 25 to 26% | 51 to 55% |
+| At rest, awake | 1 to 2% | 3 to 5% | 2.5% | 2.0% |
+| Asleep | — | 1 to 2% | — | 0.6% |
+| Minimized | went on drawing, up to 144 times/s | went on drawing | draws nothing | draws nothing, 0.8% |
+
+- **The model's speed doesn't change:** 47 to 48 tokens/s with and without. The window is drawn by the processor's own graphics (3% of it without the eye, 6% with), the model runs on the NVIDIA card (46% in both cases).
+- **Memory:** about 10 MB more at rest. For a few seconds after another page opens the web view's graphics process can hold up to 100 MB more, which it gives back.
+- **Where the old cost came from:** endless CSS animations. One spinner of 11 pixels had the window drawn 145 times a second and took about 48% of a core; moving in steps on its own layer it still took 7%; driven by one slow clock it disappears in the noise. Fading in the new words took about 42%.
+- **How many pictures the eye draws:** none at rest except a blink (about 15), 30 to 55 a second while it follows something, none when asleep, gone or minimized.
+- **Very fast output** (8,000 lines as quickly as the window takes them): about 10 s and over 90 pictures a second, with and without the eye.
+- The numbers vary by a few percent between runs; what is in the session and how much of it scrolls matters more than the eye's own drawing (0.5 ms a picture).
+
+#### Memory
+
 Most of the window's memory is the web view's graphics process. Switches that looked promising in single runs (146 to 196 MB for that process) made no reliable difference.
 
 ## Claims carried over from the old attempt (re-tested in spike 1a: the refusal and strength-0 claims held; the "cache kept after a switch" claim did not hold for a shared slot)

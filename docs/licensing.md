@@ -56,6 +56,17 @@ Policy: [D-011](decisions.md#d-011--licensing-policy).
 | Tauri 2 | MIT / Apache-2.0 |
 | ratatui | MIT |
 
+## The optional eye package
+
+Its own notice, with the full licence texts, is [packages/eye/NOTICE.md](../packages/eye/NOTICE.md) and travels inside the package.
+
+| Part | License | Notes |
+|---|---|---|
+| IBM Plex Mono 2.5.0 (`@ibm/plex-mono`) | SIL Open Font License 1.1, **verified** | Unmodified files. May be sold as part of a product, not by itself; a changed version may not be called "Plex" |
+| Dark colours of omarchy-blackmoney-theme | MIT, © 2025 HANCORE, **verified** | Colour values only; the notice is included |
+| hancore.dev (website) | **No licence** | Not used: neither its code nor its video nor its pictures. Looked at for the idea; the eye's shape, drawing method and behaviour are our own |
+| rumb (by the same author) | MIT, **verified** | Not used; read for its advice on when an eye should stay calm |
+
 ## Models used in development
 
 | Model | License |

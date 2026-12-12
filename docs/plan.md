@@ -9,6 +9,7 @@
 | 3 Agent and guard | **Done** including the enforced sandbox on Windows and Linux |
 | 4 Studio | **Done** for dense and expert models on Windows |
 | 5 Desktop | **Done**: new interface with sessions, diffs, undo, approvals, protection, studio, models |
+| 5b Look | **Done**: the optional eye and terminal look; the interface needs a third of the processor time it did while an answer is written |
 | 6 Breadth | Linux: the command line works end to end, with its own enforced sandbox; external engines can be connected |
 
 **Not done, honestly:**

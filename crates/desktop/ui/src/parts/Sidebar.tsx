@@ -1,6 +1,7 @@
 import type * as C from "@core";
 import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
 import { act, app, newSession, openSession, pickProject, set, setPalette, toast, type Page } from "../state";
+import { turning } from "./beat";
 import { ago, ask, gb, IconButton, Menu, MenuButton, type MenuItem } from "./controls";
 import { Icon, type IconName } from "./Icon";
 
@@ -37,7 +38,7 @@ function Entry(p: { s: C.SessionMeta }) {
           <span class="state">
             <Switch fallback={<Show when={p.s.pinned}><Icon name="pin" /></Show>}>
               <Match when={state() === "waiting"}><span class="dot need" title="Waits for your answer" /></Match>
-              <Match when={state() !== "idle"}><Icon name="loader-circle" class="spin" /></Match>
+              <Match when={state() !== "idle"}><span class="spin" ref={turning}><Icon name="loader-circle" /></span></Match>
               <Match when={app.unread[p.s.id]}><span class="dot ok" title="Finished" /></Match>
             </Switch>
           </span>

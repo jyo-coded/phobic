@@ -26,6 +26,10 @@ New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\tools", "$di
 Copy-Item "$root\target\release\agent.exe", "$root\target\release\agent-desktop.exe" $dist -Force
 Copy-Item "$root\assets\profiles\*" "$dist\profiles\" -Force
 Copy-Item "$root\target\release\agent-sandbox.exe" "$dist\tools\" -Force
+# optional packages, to install from Settings. Only the ones this build knows
+New-Item -ItemType Directory -Force "$dist\packages" | Out-Null
+Remove-Item "$dist\packages\*.zip"
+Copy-Item "$root\crates\desktop\ui\pack\*.zip" "$dist\packages\" -Force
 # The Studio's activation-capture tool (built by spikes\toggle\capture\build.py against the pinned engine's DLLs)
 if (Test-Path "$root\.dev\build\capture.exe") {
     New-Item -ItemType Directory -Force "$dist\tools" | Out-Null

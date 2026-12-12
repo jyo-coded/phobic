@@ -34,7 +34,17 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 | Studio | Builds a profile for dense and mixture-of-experts models, shows the trade-off, compares answers side by side | Expert model (32 experts): 100% → 2.1% in 4 minutes |
 | Protection | Rules for files, commands, sites; enforced sandbox; a test that tries to break out; a log of every decision | The self-test runs in the app; its known limits are listed below |
 | Models | Catalog with hardware fit, your own GGUF files, Hugging Face search, other local engines (Colibri, LM Studio, Ollama, …) | Catalog and own files used; an external engine was used for the benchmark |
-| Resources | The model loads while you type and unloads after 10 minutes unused; idle CPU about 0.1% of one core | Measured, see [benchmarks](docs/benchmarks.md) |
+| Resources | The model loads while you type and unloads after 10 minutes unused; idle CPU about 0.1% of one core; a minimized window draws nothing | Measured, see [benchmarks](docs/benchmarks.md) |
+| The eye (optional) | A companion made of the characters it reads, with a terminal look; see below | In the real app with a real model: over 50 checks, from selecting text while it is written to a package that breaks on purpose |
+
+### The eye and the terminal look
+
+An optional package of 134 KB. Install it under **Settings → Eye and terminal look**; it can be switched off or removed at any time, and then nothing of it is left on the page.
+
+- **It shows what really happens.** It reads your request, follows the answer as it is written, looks at the step that runs, waits with you at a question, narrows when something is refused. Every number it shows comes from the core. It never looks busy when the agent isn't, and it is not a safety feature: questions and warnings look and work the same without it.
+- **It stays out of the way.** It lives in the margin, behind the text, takes no clicks and no focus. Without enough room it becomes five characters in the status line. It dozes off after 45 seconds, leaves after 4 minutes, and withdraws while you scroll or select.
+- **Every part has its own switch:** colours and font, status line, the eye, reading your request, following the answer, idle life, loose characters, low motion, and three sizes. Windows' own setting for less motion is respected.
+- **Read again:** the small eye under an answer goes through it with you, word by word. `Esc` stops it.
 
 ## Known limits
 
@@ -44,6 +54,7 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 - **macOS** has not been tested and has no enforced sandbox yet. The desktop app has only been built for Windows. On Linux (Ubuntu 24.04 in WSL) the command line was tested: all tests, the sandbox with extra escape attempts, and a real task on the processor alone.
 - **Studio on Linux and macOS:** its capture tool is only built for Windows so far.
 - **Refusals are counted by typical phrases,** not judged by another model.
+- **Selecting while an answer is written** keeps your selection, with one exception: if it ends inside a passage whose formatting isn't complete yet (say, an open `**`), it can get shorter when that passage is finished.
 
 ## Repository
 
@@ -53,6 +64,7 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 | `crates/sandbox` | The enforced sandbox and its self-test; all security-critical system code |
 | `crates/desktop` | Desktop app (Tauri); `ui/` is the interface (SolidJS, TypeScript) |
 | `crates/cli` | The `agent` command |
+| `packages/eye` | The optional eye and terminal look; its sources, font and licences |
 | `assets/profiles` | Ready-made refusal profiles for exact model files |
 | `bench/compare.py` | Repeatable comparison with other agents on the same model |
 | `docs/` | [Architecture](docs/architecture.md), [decisions](docs/decisions.md), [benchmarks](docs/benchmarks.md), [licences](docs/licensing.md), [plan](docs/plan.md) |
@@ -62,7 +74,8 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 
 ```powershell
 cargo test -p agentcore -p agent-sandbox
+npm --prefix crates\desktop\ui test
 .\scripts\make-dist.ps1 -SeedDev
 ```
 
-Needs Rust, Node.js and the Visual Studio build tools. `-SeedDev` reuses the engine and model already in `.dev\`. To work on the interface without the core, run `npm run dev` in `crates\desktop\ui` and open it in a browser; it then plays back a simulation.
+Needs Rust, Node.js and the Visual Studio build tools. `-SeedDev` reuses the engine and model already in `.dev\`. To work on the interface without the core, run `npm run dev` in `crates\desktop\ui` and open it in a browser; it then plays back a simulation (add `?eye` to the address to see the eye in it).

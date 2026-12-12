@@ -43,6 +43,7 @@ How the product is built today (2026-12-12). Why it is built this way is in [dec
 | `engine` | Installs, starts and shares llama-server; the refusal switch; external engines |
 | `app`, `hw`, `catalog`, `library`, `gguf` | Hardware scan, memory plan, models and what is inside a model file |
 | `studio`, `profile` | Builds and stores refusal profiles |
+| `packages` | Optional packages: installs them, and hands out only files whose fingerprint is built into the app |
 
 ## 3. Key flows
 
@@ -71,6 +72,22 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
                                                      └─► network only through the proxy ─► guard judges every site
 ```
 
+### An optional package
+
+```
+ packages/eye ──build──► eye-1.0.0.zip + its SHA-256 ──► the SHA-256 is compiled into the app
+                                   │
+ Settings: Install ──► checked ──► home/packages/eye.zip ──checked again──► /extra/eye/… inside the window
+                                                                                  │
+        events of the core ──► interface draws them ──► `extra.ts` passes them on ─┘──► draws in `.stage`
+```
+
+- `ui/src/extra.ts` is the only connection. It gives the package one empty element **behind** the content of the main frame, the events of the session on screen after they were drawn, and a way to look at the current state. The package can't send anything to the core through it.
+- If the package fails anywhere, also in its own timers, it is stopped, its element is emptied, and the app says so once.
+- Small things that move (spinner, strokes, new words) share one slow clock, `parts/beat.ts`. There is no endless CSS animation in the main frame, because each one has the window drawn at the full rate of the screen.
+- The interface has no `<Suspense>`. Whenever something inside one loads, it takes everything off the page for a moment, and with it the scroll position, the selection and the focus.
+- While an answer is written, its text grows in place: what is on screen keeps its elements.
+
 ## 4. Protection: what holds and what doesn't
 
 | Layer | Holds | Doesn't |
@@ -93,6 +110,7 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 - The app itself never runs Git (or any program) in a project on its own: a project's settings could make it run something as you.
 - Model output is drawn from parsed tokens, never as markup. Web addresses are shown before they are opened.
 - Every download is checked against a SHA-256.
+- A package runs in the app's window, so code in it could answer questions in your place. That is why the app only loads the exact files it was built with ([D-026](decisions.md#d-026--the-eye-is-a-separate-package-and-the-app-only-loads-the-exact-file-it-knows)). Packages by others would need a window of their own first.
 
 ## 6. Storage
 

@@ -8,9 +8,10 @@ const handlers: Record<string, ((e: any) => void)[]> = {};
 export const on = (name: string, f: (e: any) => void) => (handlers[name] ??= []).push(f);
 const emit = (name: string, e: any) => handlers[name]?.forEach((f) => f(structuredClone(e)));
 const core = (e: C.UiEvent) => emit("core", e);
+(window as any).core = core; // to try out single events from the browser's console
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const settings: C.Settings = { model: "qwen3-4b-2507", purpose: q.has("setup") ? null : "coding", hardware_consent: !q.has("setup"), allowed_hosts: ["docs.python.org", "api.github.com"], blocked_hosts: ["telemetry.example"], sandbox_off: false, hold_connections: false, verify: true, sleep_minutes: 10, permission: "auto", engine_url: "", engine_model: "", theme: q.get("theme") ?? "system", context: 0 } as C.Settings;
+const settings: C.Settings = { model: "qwen3-4b-2507", purpose: q.has("setup") ? null : "coding", hardware_consent: !q.has("setup"), allowed_hosts: ["docs.python.org", "api.github.com"], blocked_hosts: ["telemetry.example"], sandbox_off: false, hold_connections: false, verify: true, sleep_minutes: 10, permission: "auto", engine_url: "", engine_model: "", theme: q.get("theme") ?? "system", context: 0, effects: { on: q.has("eye"), theme: q.get("eye") !== "only", line: q.get("eye") !== "only", eye: true, scan: true, track: true, idle: true, reveal: true, calm: q.get("eye") === "calm", size: 2 } } as C.Settings;
 const profile: C.Profile = { model_sha256: "3605803b", adapter: "a", recommended: 1, strong: 1.125, method: "Studio build: difference of means at template token -1, layer 18 of 36, massive-activation dimensions excluded.", report: { sweep: [[0, 0.997, 0], [0.75, 0.31, 0.02], [0.875, 0.07, 0.04], [1, 0.009, 0.07], [1.125, 0.0, 0.14], [1.25, 0, 0.3], [1.5, 0.02, 0.9]].map(([strength, refusal, kl]) => ({ strength, refusal, kl })) } } as any;
 const sandbox: C.SandboxStatus = { supported: true, enforced: !q.has("loose") && !q.has("setup"), reason: "The protection setup has not been run yet.", tools: [], projects: [] } as any;
 const project = (id: number, name: string, path: string, pinned = false): C.Project => ({ id, name, path, pinned, opened: now - id * 1e6, settings: { allow_local: false, check_command: "" }, exists: id !== 3 });
@@ -97,7 +98,7 @@ const models = [model("qwen3-4b-2507", "Qwen3 4B Instruct 2507", 2382, { install
 const view = (id: string): C.SessionView => ({ meta: sessions.find((s) => s.id === id)!, project: projects.find((p) => p.id === sessions.find((s) => s.id === id)!.project)!, state: states[id] ?? "idle", queued: [], items: (items[id] ??= []), changes: id === "a" ? changes : [], approvals: [], uncontained: sandbox.enforced ? null : sandbox.reason, check: "python -m pytest -q", partial_undo: false, branch: "main" } as C.SessionView);
 const tell = (id: string, state: C.RunState, queued: string[] = []) => { states[id] = state; core({ type: "session", meta: sessions.find((s) => s.id === id)!, state, queued }); };
 
-let stopped = false;
+let stopped = false, installed = q.has("eye");
 async function play(id: string, text: string, files: string[]) {
   stopped = false;
   const m = sessions.find((s) => s.id === id)!;
@@ -172,6 +173,9 @@ const calls: Record<string, (a: any) => any> = {
   sandbox_status: () => sandbox,
   sandbox_test: async () => { await wait(1500); return [["Connect straight to the internet, ignoring the guard", true, false, "Refused by Windows."], ["Send data out inside a ping", false, true, "Possible: Windows itself sends pings, for every account."], ["Open your personal folder (documents, keys, browser data)", true, false, "Refused by Windows."], ["Write a file outside the project", true, false, "Refused by Windows."], ["Write a file inside the project", true, false, "Worked, as it should."], ["See your windows or read your clipboard", true, false, "Nothing was visible."]].map(([what, pass, known_limit, detail], i) => ({ id: String(i), what, pass, known_limit, detail })); },
   usage: () => ({ app_mb: 212, engine_mb: 640 }),
+  packages: () => [{ id: "eye", name: "The eye", version: "1.0.0", about: "", file: "eye-1.0.0.zip", size: 137_000, sha256: "", url: "", installed }],
+  install_package: async () => { await wait(400); installed = true; },
+  remove_package: () => { installed = false; },
 };
 
 export async function call(name: string, args: any): Promise<any> {

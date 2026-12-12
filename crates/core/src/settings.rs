@@ -35,6 +35,39 @@ pub struct Settings {
     pub theme: String,
     /// Context size override in tokens (0 = automatic).
     pub context: u32,
+    /// The optional package "eye"
+    pub effects: Effects,
+}
+
+/// What is switched on of the optional package "eye". Nothing of it is loaded unless it is installed and `on`.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
+#[serde(default)]
+pub struct Effects {
+    pub on: bool,
+    /// Terminal look: font, colours, prompt
+    pub theme: bool,
+    /// Status line under the main frame
+    pub line: bool,
+    pub eye: bool,
+    /// It reads your request when it arrives
+    pub scan: bool,
+    /// It follows the answer and the running step
+    pub track: bool,
+    /// It blinks, glances, follows the pointer and dozes off
+    pub idle: bool,
+    /// New words settle out of loose characters
+    pub reveal: bool,
+    /// Poses instead of movements
+    pub calm: bool,
+    /// Size of the eye: 1 small, 2 medium, 3 large
+    pub size: u8,
+}
+
+impl Default for Effects {
+    fn default() -> Effects {
+        Effects { on: false, theme: true, line: true, eye: true, scan: true, track: true, idle: true, reveal: true, calm: false, size: 2 }
+    }
 }
 
 impl Default for Settings {
@@ -54,6 +87,7 @@ impl Default for Settings {
             engine_model: String::new(),
             theme: "system".into(),
             context: 0,
+            effects: Default::default(),
         }
     }
 }
@@ -72,5 +106,18 @@ impl Settings {
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(tmp, paths::settings_file())?; // atomic replace: a crash never leaves half a file
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_from_before_the_effects_still_load() {
+        let s: Settings = serde_json::from_str(r#"{ "model": "qwen3-4b-2507", "verify": false }"#).unwrap();
+        assert!(!s.verify && !s.effects.on && s.effects.eye && s.effects.size == 2, "the package is off until you switch it on");
+        let s: Settings = serde_json::from_str(r#"{ "effects": { "on": true, "idle": false } }"#).unwrap();
+        assert!(s.effects.on && !s.effects.idle && s.effects.reveal);
     }
 }

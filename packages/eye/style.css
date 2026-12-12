@@ -1,0 +1,118 @@
+/* The eye, the status line and the terminal look. All of it hangs on attributes of the page's root, so each part can be
+   switched off by itself and nothing is left behind. The sidebar is never touched.
+   Dark colours: "blackmoney" by HANCORE, MIT licence (NOTICE.md). Font: IBM Plex Mono, SIL Open Font License. */
+
+/* ---------------------------------------------------------------- room beside the content, always the same size */
+:root[data-eye-room] .scroll { padding-right: calc(28px + var(--eye-room)); }
+:root[data-eye-room] .dock { padding-right: calc(28px + var(--eye-room)); }
+:root[data-eye-room] .sheet > .page { padding-right: calc(28px + var(--eye-room)); }
+/* so that the line of sight shows where it ends */
+:root[data-eye-room] .session :is(.code, .term) { background: none; }
+
+/* ---------------------------------------------------------------- the eye. Everything here lies behind the content */
+.eye-body { position: absolute; left: 0; top: 0; }
+.eye-body canvas { display: block; }
+.eye-say { font: 400 11px/1.45 "Eye Plex", monospace; text-align: center; white-space: pre; color: var(--ink-3); opacity: 0; transition: opacity 160ms; font-variant-numeric: tabular-nums; }
+.eye-say.on { opacity: 1; }
+.eye-say b { display: block; font-weight: 400; color: var(--ink); }
+.eye-sight { position: absolute; left: 0; top: 0; width: 3000px; height: 1px; transform-origin: 0 0; opacity: 0; background: repeating-linear-gradient(90deg, var(--ink) 0 3px, transparent 3px 7px); }
+.eye-mark { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 1px solid var(--ink); opacity: 0; }
+::highlight(eye-read) { background-color: color-mix(in srgb, var(--ink) 20%, transparent); }
+::highlight(eye-ahead) { color: var(--ink-3); }
+
+/* ---------------------------------------------------------------- words settle out of loose characters */
+/* The real text is there from the start and never rewritten; it shows a tenth of a second after it arrived. */
+:root[data-eye-decode] .w[data-age] { position: relative; -webkit-text-fill-color: transparent; }
+:root[data-eye-decode] .w[data-age="2"] { -webkit-text-fill-color: color-mix(in srgb, currentColor 72%, transparent); }
+:root[data-eye-decode] .w[data-age]::before { content: "▒/<#8%A>=*&@2X░K\\+4$▓E" / ""; position: absolute; inset: 0; overflow: hidden; white-space: nowrap; pointer-events: none; font-family: "Eye Plex", monospace; -webkit-text-fill-color: var(--ink-2); }
+:root[data-eye-decode] .w[data-age="1"]::before { content: "░K\\+4$▓E<0#/7Q=3▒&/Z*1%" / ""; }
+:root[data-eye-decode] .w[data-age="2"]::before { content: "=3▒&/Z*1%<G▓@5/$T#8%A>" / ""; opacity: 0.35; }
+:root[data-eye-decode] .w[data-age]:nth-child(3n + 1)::before { text-indent: -4ch; }
+:root[data-eye-decode] .w[data-age]:nth-child(3n + 2)::before { text-indent: -9ch; }
+/* code and output grow behind a cursor */
+:root[data-eye-decode] :is(.code.live pre, .act.running .term)::after { content: "▓/<" / ""; font-family: "Eye Plex", monospace; color: var(--ink-3); }
+/* on a line of its own: in the same line as thousands of others, the browser would lay all of them out again each time */
+:root[data-eye-decode] .act.running .term::after { display: block; }
+:root[data-eye-decode][data-eye-beat="1"] :is(.code.live pre, .act.running .term)::after { content: "▒#" / ""; }
+:root[data-eye-decode][data-eye-beat="2"] :is(.code.live pre, .act.running .term)::after { content: "░K\\" / ""; }
+:root[data-eye-decode][data-eye-beat="3"] :is(.code.live pre, .act.running .term)::after { content: "▓" / ""; }
+
+/* a band of loose characters passes when another page or session opens */
+.eye-wipe { position: absolute; inset: 0; overflow: hidden; white-space: pre; font: 400 11.6px/20px "Eye Plex", monospace; color: var(--ink-2); pointer-events: none; -webkit-mask: linear-gradient(90deg, transparent, #000 45% 55%, transparent) no-repeat -40% 0 / 34% 100%; animation: eye-wipe 360ms linear forwards; }
+@keyframes eye-wipe { to { -webkit-mask-position: 140% 0; } }
+
+/* ---------------------------------------------------------------- status line */
+:root[data-eye-line] .sheet { padding-bottom: 24px; }
+.eye-line { position: absolute; inset: auto 0 0 0; height: 24px; display: flex; align-items: center; gap: 12px; font: 400 12px/1 "Eye Plex", monospace; color: var(--ink-2); background: var(--raised); border-top: 1px solid var(--line); padding-right: 14px; white-space: pre; overflow: hidden; font-variant-numeric: tabular-nums; }
+.eye-line[hidden], .eye-body[hidden] { display: none; }
+.eye-line .mode { align-self: stretch; display: grid; place-items: center; padding: 0 10px; min-width: 66px; background: var(--ink-2); color: var(--sheet); font-weight: 600; }
+.eye-line .mode:is([data-mode="INSERT"], [data-mode="WRITE"]) { background: var(--ok); }
+.eye-line .mode:is([data-mode="HOLD"]) { background: var(--need); }
+.eye-line .path, .eye-line .echo { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.eye-line .path { color: var(--ink-3); flex: 0 2 auto; }
+.eye-line .echo { color: var(--ink); flex: 1 1 0; }
+.eye-line .small[data-tone="ok"] { color: var(--ok); } .eye-line .small[data-tone="need"] { color: var(--need); } .eye-line .small[data-tone="bad"] { color: var(--bad); } .eye-line .small[data-tone="ember"] { color: var(--ember); }
+
+/* ---------------------------------------------------------------- terminal look */
+:root[data-eye-theme] :is(.right, body > .menu, body > div > .menu, .veil, .toasts) {
+  --sheet: #0c0c0c; --raised: #141412; --lifted: #191916; --well: #0c0c0c;
+  --hover: rgb(216 212 180 / 0.06); --press: rgb(216 212 180 / 0.12); --line: rgb(216 212 180 / 0.11); --line-2: rgb(216 212 180 / 0.22);
+  --ink: #d8d4b4; --ink-2: #a8a385; --ink-3: #84886f; --solid: #d8d4b4; --on-solid: #0c0c0c;
+  --ok: #88c6a3; --need: #e3b130; --bad: #e0637c; --ember: #d8785b;
+  --ok-tint: rgb(136 198 163 / 0.11); --need-tint: rgb(227 177 48 / 0.12); --bad-tint: rgb(221 86 112 / 0.13); --ember-tint: rgb(216 120 91 / 0.14);
+  --glass: rgb(16 16 14 / 0.7); --glass-edge: rgb(216 212 180 / 0.2);
+  --code-kw: #88c6a3; --code-str: #79ae91; --code-num: #d8785b; --code-fn: #ece4d4; --code-com: #84886f;
+  --text: "Eye Plex", "Cascadia Mono", monospace; --title: var(--text); --mono: var(--text);
+  --r1: 2px; --r2: 3px; --r3: 4px;
+  color: var(--ink); font-family: var(--text); font-size: 12.5px;
+}
+/* on light paper: the same ink, our own values */
+:root[data-eye-theme][data-theme="light"] :is(.right, body > .menu, body > div > .menu, .veil, .toasts) {
+  --sheet: #f6f4ec; --raised: #eeebdf; --lifted: #fbfaf4; --well: #f6f4ec;
+  --hover: rgb(40 42 30 / 0.06); --press: rgb(40 42 30 / 0.12); --line: rgb(40 42 30 / 0.13); --line-2: rgb(40 42 30 / 0.25);
+  --ink: #262a20; --ink-2: #4d5243; --ink-3: #686c59; --solid: #262a20; --on-solid: #f6f4ec;
+  --ok: #20664a; --need: #7d5a00; --bad: #a82644; --ember: #a3441f;
+  --ok-tint: rgb(32 102 74 / 0.1); --need-tint: rgb(125 90 0 / 0.1); --bad-tint: rgb(168 38 68 / 0.09); --ember-tint: rgb(163 68 31 / 0.1);
+  --glass: rgb(251 250 244 / 0.76); --glass-edge: rgb(40 42 30 / 0.24);
+  --code-kw: #20664a; --code-str: #3c6b52; --code-num: #a3441f; --code-fn: #262a20; --code-com: #686c59;
+}
+:root[data-eye-theme] .right ::selection { background: #525b54; color: #ece4d4; }
+:root[data-eye-theme] .right :is(h1, h2, h3, h4, .title) { letter-spacing: 0; }
+
+/* the conversation runs like a terminal: your line has a prompt, everything starts at the left */
+:root[data-eye-theme] .column { margin-left: max(0px, calc((100% - 900px) * 0.3)); counter-reset: turn; }
+:root[data-eye-theme] .turn { position: relative; padding-left: 46px; counter-increment: turn; }
+:root[data-eye-theme] .turn::before { content: counter(turn) / ""; position: absolute; left: 0; top: 3px; width: 24px; text-align: right; color: var(--ink-3); font-size: 12px; }
+:root[data-eye-theme] .column > .busy { padding-left: 46px; }
+:root[data-eye-theme] .you { justify-content: flex-start; margin: 0 0 16px; }
+:root[data-eye-theme] .you .words { background: none; border: 0; border-radius: 0; padding: 0 0 0 20px; font-size: 13.5px; line-height: 1.65; position: relative; }
+:root[data-eye-theme] .you .words::before { content: "›" / ""; position: absolute; left: 2px; color: var(--ok); }
+:root[data-eye-theme] .you .tools { right: auto; left: 16px; }
+:root[data-eye-theme] .prose { font-size: 13.5px; line-height: 1.7; max-width: 74ch; }
+:root[data-eye-theme] :is(.prose h1, .prose h2) { font-size: 14.5px; }
+:root[data-eye-theme] :is(.prose h3, .prose h4) { font-size: 13.5px; }
+:root[data-eye-theme] .prose code { background: none; padding: 0; color: var(--code-kw); font-size: 1em; }
+:root[data-eye-theme] .prose ul > li::before { content: "-" / ""; background: none; box-shadow: none; width: auto; height: auto; top: 0; left: 8px; color: var(--ink-3); }
+:root[data-eye-theme] .prose table { font-size: 13px; }
+:root[data-eye-theme] .code { border-color: var(--line-2); }
+:root[data-eye-theme] .hello h1 { font-size: 20px; }
+:root[data-eye-theme] .sheet > .page h1 { font-size: 19px; }
+:root[data-eye-theme] .sheet > .page h2 { font-size: 14px; }
+:root[data-eye-theme] :is(.sheet > .page h1, .sheet > .page h2, .prose h1, .prose h2, .prose h3, .prose h4)::before { color: var(--ink-3); content: "# " / ""; font-weight: 400; }
+:root[data-eye-theme] :is(.sheet > .page h2, .prose h2)::before { content: "## " / ""; }
+:root[data-eye-theme] :is(.prose h3, .prose h4)::before { content: "### " / ""; }
+
+/* the message box is the prompt */
+:root[data-eye-theme] .dock > div { margin-left: max(0px, calc((100% - 928px) * 0.3)); }
+:root[data-eye-theme] .composer textarea { font-size: 13.5px; padding-left: 36px; caret-color: var(--ink); caret-shape: block; }
+:root[data-eye-theme] .composer:not(:has(.files))::before { content: "›" / ""; position: absolute; left: 17px; top: 15px; font-size: 13.5px; line-height: 1.55; color: var(--ok); }
+:root[data-eye-theme] .composer.off::before { color: var(--ember); }
+:root[data-eye-theme] :is(.send, .jump) { border-radius: 2px; }
+:root[data-eye-theme] .ask { border-radius: 4px; }
+:root[data-eye-theme] .ask .row .btn.main { color: #0c0c0c; }
+:root[data-eye-theme][data-theme="light"] .ask .row .btn.main { color: #fff; }
+:root[data-eye-theme] :is(.layers, .map, .choice, .choice button, .site, .dialog, .palette, .queue > div, .setup .options) { border-radius: 3px; }
+
+@media (prefers-reduced-motion: reduce) { .eye-sight, .eye-mark, .eye-wipe { display: none; } }
+/* someone who set their own colours in Windows gets exactly those */
+@media (forced-colors: active) { .eye-body, .eye-sight, .eye-mark, .eye-wipe { display: none; } }

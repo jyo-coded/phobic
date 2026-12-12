@@ -320,3 +320,33 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Why:** A plain `cargo build` leaves Tauri in development mode, where the window loads its interface from a development server. That server was running during development, so the app seemed fine; without it, it showed an error page.
 - **Decision:** The production mode is fixed in `Cargo.toml`, the server's address is gone from the configuration, and the app doesn't compile without the production mode. The interface is developed in a browser against a simulated core instead.
 - **Lesson:** Test what is shipped, with every development tool switched off. Doing that also revealed a race and a weak instruction to the model that development mode had hidden.
+
+## D-026 · The eye is a separate package, and the app only loads the exact file it knows
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why a package:** Not everyone wants a companion, and the app must be complete without one. Installed separately, it costs nothing when it isn't there.
+- **Why only exact files:** Its code runs in the app's window, where the guard's questions are answered. Code from anywhere else in there could say yes in your place. The package's SHA-256 is therefore compiled into the app and checked on installing and again before loading. A package for an older version is replaced by the one that came with the app.
+- **Consequence:** There is no way yet to load packages made by others. That needs a separate window or frame without access to the app, and is not planned.
+- **Not an extension point of the core:** nothing in the core knows about the eye, except eight switches in the settings.
+
+## D-027 · The eye shows only what happens, behind the content
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Decision:**
+  - A working mood needs a working agent. This rule is in one place (`mind.ts`) and tested.
+  - It is drawn behind the content. So it can't cover a question, take a click or a focus, whatever goes wrong.
+  - It never replaces an alert. Questions, refusals and errors look and work the same without it.
+  - Text is never rewritten for an effect. Light moves over it through the browser's highlights; loose characters are drawn beside the real, already present word, for a tenth of a second.
+- **Origin:** The wish was the look of hancore.dev. Its own code and its video carry no licence, so nothing of them is used; the eye, its behaviour and the code were made for this project. The font (OFL) and the dark colours (MIT, by the same author) are used under their licences.
+
+## D-028 · Answers grow in place, without Suspense and endless animations
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:** Three faults in the interface came to light while the eye was built:
+  - Whenever a code block was coloured or a diff loaded, the whole conversation left the page for a moment: the view jumped to the top and the selection was gone. Cause: a `<Suspense>` around the main frame.
+  - Lists and code were rebuilt with every token, which also lost the selection.
+  - Endless CSS animations had the window drawn 144 times a second, also when it was minimized.
+- **Decision:** No Suspense; text grows inside the elements that are already there; one slow clock for everything small that moves; the web view is told when the window is minimized.

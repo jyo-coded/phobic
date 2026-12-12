@@ -2,11 +2,13 @@
 import type * as C from "@core";
 import { createEffect, createMemo, createResource, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch, untrack, type JSX } from "solid-js";
 import { call } from "../api";
+import { extra } from "../extra";
 import { act, app, busy, fill, goto, set, setGoto, toast } from "../state";
+import { breathing } from "./beat";
 import { ask, CopyButton, IconButton, many, Pulse, secs } from "./controls";
 import { DiffView } from "./Diff";
 import { Icon, type IconName } from "./Icon";
-import { Markdown } from "./Markdown";
+import { Growing, Markdown } from "./Markdown";
 
 type Tool = Extract<C.ItemBody, { kind: "tool" }>;
 type Check = Extract<C.ItemBody, { kind: "check" }>;
@@ -31,7 +33,7 @@ function Act(p: { icon: IconName; verb: string; target?: string; note?: JSX.Elem
   const head = () => (
     <>
       <Icon name={p.icon} small class="mark" />
-      <span class="verb">{p.verb}</span>
+      <span class="verb" ref={(el) => createEffect(() => p.state === "running" && onCleanup(breathing(el)))}>{p.verb}</span>
       <Show when={p.target}><span class="target cut" title={p.target}>{p.target}</span></Show>
       <span class="note cut">{p.note}</span>
       <Show when={p.body}><Icon name="chevron-right" small class="chev" /></Show>
@@ -53,7 +55,7 @@ function Terminal(p: { command: string; output: string; live: boolean }) {
   return (
     <div class="term selectable" ref={el}>
       <div class="cmd">{p.command}</div>
-      {p.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimEnd()}
+      <Growing text={p.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimEnd()} />
     </div>
   );
 }
@@ -236,6 +238,7 @@ function One(p: { item: C.Item; last: boolean }) {
               <Show when={app.open?.meta.permission === "plan" && p.item.turn === app.open.meta.turns && !e().stopped && !busy()}>
                 <button class="btn small" onClick={carryOut}><Icon name="play" small />Carry out the plan</button>
               </Show>
+              <Show when={extra() && app.settings.effects.eye && !busy()}><IconButton small class="again" icon="eye" label="Read it again with the eye" onClick={(ev) => extra()!.replay((ev.currentTarget as HTMLElement).closest(".turn")!)} /></Show>
             </div>
           );
         }}
@@ -260,7 +263,7 @@ function Busy() {
     const last = s().items[s().items.length - 1]?.body;
     return !!app.draft || last?.kind === "user" || (last?.kind === "tool" && last.state !== "running") || (last?.kind === "check" && last.state !== "running") || last?.kind === "notice";
   };
-  return <Show when={shown()}><div class="busy" role="status"><Pulse /><span class="verb">{text()}</span></div></Show>;
+  return <Show when={shown()}><div class="busy" role="status"><Pulse /><span class="verb" ref={breathing}>{text()}</span></div></Show>;
 }
 
 export function Transcript(p: { scroller: (el: HTMLDivElement) => void; onAway: (away: boolean) => void }) {

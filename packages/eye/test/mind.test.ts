@@ -1,0 +1,185 @@
+// node --test packages/eye/test/   (Node runs TypeScript itself)
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Mind, moods, type Look, type MoodName } from "../src/mind.ts";
+
+const meta = (off = false) => ({ id: "s", mode: off ? { kind: "unrestricted", strength: 1 } : { kind: "original" } });
+const session = (state: string, off = false) => ({ type: "session", meta: meta(off), state, queued: [] }) as any;
+const item = (body: object) => ({ type: "item", item: { id: 1, session: "s", turn: 1, at: 0, body } }) as any;
+const tool = (name: string, state: string) => item({ kind: "tool", name, target: "a.py", state, note: "", output: "", ms: 0, changes: [], added: 0, removed: 0 });
+const view = (more = {}) => ({ type: "view", run: "idle", off: false, asked: false, empty: false, ...more }) as any;
+const guard = (layer: string, verdict: string) => ({ type: "guard", event: { layer, verdict } }) as any;
+
+/** An eye with a clock that only moves when told to. */
+function lab(seed = 0.5) {
+  const mind = new Mind(() => seed);
+  let now = 1000;
+  const aim = (l: Look) => (l === "tail" ? ([-0.5, 0.5] as const) : null);
+  const run = (ms: number) => {
+    const seen: MoodName[] = [];
+    let wait = 0;
+    for (const end = now + ms; now < end; now += 16) { wait = mind.tick(now, 16, aim); if (seen.at(-1) !== mind.mood) seen.push(mind.mood); }
+    return { seen, wait };
+  };
+  return { mind, run, hear: (e: any) => mind.hear(e, now), feel: (f: any) => mind.feel(f, now) };
+}
+
+test("a whole turn follows the agent, step by step", () => {
+  const { mind, run, hear } = lab();
+  const on = (e: any) => { hear(e); run(40); return mind.mood; };
+  assert.equal(on(item({ kind: "user", text: "fix it", files: [] })), "idle", "it looks up, but nothing runs yet, so it doesn't pretend");
+  assert.equal(on(session("loading")), "scan");
+  mind.scanned();
+  assert.equal(on(session("loading")), "loading");
+  assert.equal(on(session("working")), "thinking");
+  assert.equal(on(item({ kind: "assistant", text: "I'll" })), "writing");
+  assert.equal(on({ type: "draft", session: "s", name: "write_file", target: "a.py", lines: 4 }), "drafting");
+  for (const [name, mood] of [["read_file", "reading"], ["search", "reading"], ["write_file", "editing"], ["run_command", "running"], ["fetch_url", "reaching"], ["something_new", "running"]]) {
+    assert.equal(on(tool(name, "running")), mood);
+    assert.equal(on(tool(name, "done")), "thinking");
+  }
+  assert.equal(on(item({ kind: "check", command: "t", state: "running", output: "", ms: 0 })), "checking");
+  assert.equal(on(item({ kind: "check", command: "t", state: "done", output: "", ms: 0 })), "passed");
+  assert.equal(on(item({ kind: "end", ms: 1, stopped: false })), "done");
+  hear(session("idle"));
+  assert.deepEqual(run(3000).seen, ["done", "idle"]);
+});
+
+test("it never looks busy when the agent is not", () => {
+  const { mind, run, hear, feel } = lab();
+  const busy = new Set<MoodName>(["scan", "queued", "loading", "thinking", "writing", "drafting", "reading", "editing", "running", "reaching", "checking", "ask"]);
+  hear(view());
+  for (const e of [tool("run_command", "running"), item({ kind: "assistant", text: "x" }), { type: "draft", session: "s", name: "x", target: "", lines: 1 }, { type: "delta", session: "s", item: 1, text: "x" }]) {
+    hear(e); // left over from a turn that was stopped
+    assert.ok(!run(400).seen.some((m) => busy.has(m)));
+  }
+  feel("type"); feel("poke"); feel("return");
+  assert.ok(!run(400_000).seen.some((m) => busy.has(m)));
+});
+
+test("a question waits openly, whatever else happens, until it is answered", () => {
+  const { mind, run, hear } = lab();
+  hear(session("working")); hear(guard("tool", "deny")); hear(tool("edit_file", "failed"));
+  run(40);
+  hear({ type: "approval", request: { id: 7 } }); hear(session("waiting"));
+  assert.deepEqual(run(120_000).seen, ["ask"]);
+  assert.equal(mind.tone, "need");
+  hear({ type: "approval_closed", id: 7, session: "s" }); hear(session("working"));
+  run(40);
+  assert.equal(mind.mood, "thinking");
+});
+
+test("refused, failed and connected each get their own short answer", () => {
+  const { run, hear } = lab();
+  hear(session("working")); hear(tool("run_command", "running")); run(100);
+  hear(guard("network", "allow"));
+  assert.deepEqual(run(1500).seen, ["link", "running"]);
+  hear(guard("network", "deny"));
+  assert.deepEqual(run(2500).seen, ["flinch", "refused", "running"]);
+  hear(guard("tool", "allow"));
+  assert.deepEqual(run(500).seen, ["running"], "an allowed step is nothing special");
+  hear(tool("run_command", "failed"));
+  assert.deepEqual(run(2500).seen, ["failed", "thinking"]);
+});
+
+test("longer work outside of a conversation, with its real progress", () => {
+  const { mind, run, hear } = lab();
+  const job = (job: string, state: string, part = 0) => ({ type: "job", job, state, part, text: "" }) as any;
+  hear(view()); run(2000);
+  for (const [name, mood] of [["build_profile", "operating"], ["install_model", "fetching"], ["sandbox_test", "probing"]] as const) {
+    hear(job(name, "running")); run(900);
+    assert.equal(mind.mood, mood);
+    const before = { ...mind.pose };
+    hear(job(name, "running", 0.9)); run(900);
+    if (name === "build_profile") assert.ok(mind.tone === "ember" && mind.pose.tint > before.tint + 0.4, "the colour comes as far as the work is done");
+    if (name === "install_model") assert.ok(mind.pose.pupil > before.pupil + 0.4);
+    hear(job(name, "ok"));
+    assert.deepEqual(run(2500).seen, ["ready", "idle"]);
+  }
+  hear(job("install_model", "running")); run(200); hear(job("install_model", "cancelled"));
+  assert.deepEqual(run(2500).seen, ["stopped", "idle"]);
+});
+
+test("you come close, and you ask it to read along", () => {
+  const { mind, run, hear, feel } = lab();
+  hear(view()); run(3000);
+  const wide = mind.pose.pupil;
+  feel("near"); run(500);
+  assert.ok(mind.mood === "idle" && mind.look === "pointer" && mind.pose.pupil > wide + 0.2);
+  run(3000); mind.along = true; feel("poke");
+  assert.deepEqual(run(5000).seen, ["poked", "along"]);
+  hear(session("working")); run(40);
+  assert.equal(mind.mood, "thinking", "work comes first");
+  hear(session("idle")); mind.along = false;
+  assert.equal((run(40), mind.mood), "idle");
+});
+
+test("switching refusals shows once and colours the iris from then on", () => {
+  const { mind, run, hear } = lab();
+  hear(view()); run(3000);
+  assert.equal(mind.pose.tint, 0);
+  hear(session("idle", true));
+  assert.deepEqual(run(4000).seen, ["unlocked", "idle"]);
+  assert.ok(mind.tone === "ember" && mind.pose.tint > 0.8);
+  hear(session("idle", false));
+  run(4000);
+  assert.ok(mind.pose.tint < 0.01);
+});
+
+test("it rests, sleeps and leaves; then it costs nothing until there is a reason", () => {
+  const { mind, run, hear, feel } = lab();
+  hear(view()); run(1500);
+  assert.deepEqual(run(300_000).seen, ["idle", "drowsy", "asleep", "gone"]);
+  assert.equal(mind.pose.here, 0);
+  assert.equal(run(16).wait, Infinity);
+  feel("move"); feel("scroll"); feel("select");
+  assert.deepEqual(run(60_000), { seen: ["gone"], wait: Infinity });
+  feel("type");
+  run(600);
+  assert.ok(mind.mood === "typing" && mind.pose.here > 0.9 && mind.pose.lid > 0.8);
+});
+
+test("a little movement wakes it, and reading sends it away", () => {
+  const { mind, run, hear, feel } = lab();
+  hear(view()); run(60_000);
+  assert.equal(mind.mood, "asleep");
+  feel("move"); run(1500);
+  assert.ok(mind.mood === "idle" && mind.pose.lid > 0.8);
+  for (let i = 0; i < 40; i++) { feel("scroll"); run(300); }
+  assert.equal(mind.mood, "gone");
+  assert.deepEqual(run(30_000).seen, ["gone"], "it doesn't come back by itself");
+});
+
+test("at rest it blinks and is still otherwise", () => {
+  const { mind, run, hear } = lab();
+  hear(view()); run(3000);
+  let frames = 0, blinks = 0, shut = false, now = 10_000;
+  for (const end = now + 30_000; now < end; ) {
+    const wait = mind.tick(now, 16, () => null);
+    frames++;
+    if (mind.pose.lid < 0.3 && !shut) blinks++;
+    shut = mind.pose.lid < 0.3;
+    now += wait || 16;
+  }
+  assert.ok(blinks >= 3 && blinks <= 12, `${blinks} blinks in 30 s`);
+  assert.ok(frames < 400, `${frames} pictures in 30 s`); // a steady 60 a second would be 1800
+});
+
+test("low motion: poses change at once and nothing else moves", () => {
+  const { mind, hear } = lab();
+  mind.still = true;
+  hear(view({ run: "working" })); hear(item({ kind: "assistant", text: "x" }));
+  mind.tick(1000, 16, () => [1, 1]);
+  const pose = { ...mind.pose };
+  assert.ok(pose.lid === moods.writing.lid && pose.here === 1 && pose.x < 0, "it looks towards the text, not at every word");
+  for (let t = 1016; t < 9000; t += 16) assert.ok(mind.tick(t, 16, () => [Math.sin(t), 0]) > 0);
+  assert.deepEqual(mind.pose, pose);
+});
+
+test("without the idle life it stays open and simply leaves", () => {
+  const { mind, run, hear } = lab();
+  mind.lively = false;
+  hear(view()); run(2000);
+  assert.deepEqual(run(60_000).seen, ["idle", "gone"]);
+  assert.equal(mind.pose.here, 0);
+});

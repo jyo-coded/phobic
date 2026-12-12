@@ -119,7 +119,9 @@ svg.i.s { width: 14px; height: 14px; stroke-width: 1.9; }
 .right { display: grid; grid-template-rows: var(--bar) minmax(0, 1fr); min-width: 0; position: relative; }
 .bar { display: flex; align-items: center; gap: 4px; padding-left: 10px; min-width: 0; background: var(--side-tint); }
 .bar .grow { flex: 1; align-self: stretch; min-width: 24px; }
-.sheet { background: var(--sheet); border-top-left-radius: var(--r2); border: 1px solid var(--line); border-width: 1px 0 0 1px; overflow: hidden; position: relative; display: flex; min-height: 0; }
+.sheet { background: var(--sheet); border-top-left-radius: var(--r2); border: 1px solid var(--line); border-width: 1px 0 0 1px; overflow: hidden; position: relative; display: flex; min-height: 0; isolation: isolate; }
+/* an empty place behind the content, for optional extras: whatever they draw here can't cover anything or catch a click */
+.stage { position: absolute; inset: 0; z-index: -1; pointer-events: none; contain: strict; }
 .no-side .sheet { border-top-left-radius: 0; border-left: 0; }
 .controls { display: flex; align-self: stretch; margin-left: 6px; }
 .controls button { width: 46px; display: grid; place-items: center; color: var(--ink-2); transition: background var(--fast); }
@@ -177,18 +179,17 @@ svg.i.s { width: 14px; height: 14px; stroke-width: 1.9; }
 
 .dot { width: 7px; height: 7px; border-radius: 4px; flex: none; background: var(--ink-3); }
 .dot.ok { background: var(--ok); } .dot.need { background: var(--need); } .dot.bad { background: var(--bad); } .dot.ember { background: var(--ember); }
-.spin { animation: spin 0.9s linear infinite; }
+.spin { display: grid; place-items: center; } /* what moves all the time is moved by parts/beat.ts, not by animations */
 .plus { color: var(--ok); } .minus { color: var(--bad); }
 .num { font-variant-numeric: tabular-nums; }
 .dim { color: var(--ink-3); }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mono { font-family: var(--mono); font-size: 12px; }
-.bone { border-radius: 5px; background: var(--hover); animation: breathe 1.4s ease-in-out infinite alternate; }
+.bone { border-radius: 5px; background: var(--hover); animation: breathe 1.4s steps(12) infinite alternate; }
 kbd { font: 500 11px/1 var(--text); color: var(--ink-3); padding: 3px 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line-2); }
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
 @keyframes show { from { opacity: 0; } }
-@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes breathe { to { opacity: 0.45; } }
 
 @media (max-width: 860px) {

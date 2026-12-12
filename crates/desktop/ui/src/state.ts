@@ -146,7 +146,16 @@ export async function saveSettings(change: Partial<C.Settings>) {
 
 on("progress", (p) => set("downloads", p.what, p));
 
+/** Told about every event from the core after the interface has drawn it (for optional extras). */
+const watchers = new Set<(e: C.UiEvent) => void>();
+export const watch = (f: (e: C.UiEvent) => void) => void watchers.add(f);
+
 on("core", (e) => {
+  heard(e);
+  for (const f of watchers) f(e);
+});
+
+function heard(e: C.UiEvent) {
   const open = app.open;
   switch (e.type) {
     case "session": {
@@ -226,7 +235,7 @@ on("core", (e) => {
       if (open?.meta.id !== e.session || app.page !== "session" || !document.hasFocus()) set("unread", e.session, true);
       break;
   }
-});
+}
 
 let seen = Date.now();
 window.addEventListener("focus", () => {

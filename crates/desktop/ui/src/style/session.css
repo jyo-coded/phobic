@@ -47,7 +47,7 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .scroll { flex: 1; overflow: hidden auto; padding: 26px 28px 230px; scrollbar-gutter: stable; overflow-anchor: none; }
 .column { max-width: 744px; margin: 0 auto; }
 .turn { content-visibility: auto; contain-intrinsic-size: auto 400px; padding-bottom: 30px; }
-.turn:last-child { content-visibility: visible; padding-bottom: 8px; }
+.turn:nth-last-child(1 of .turn) { content-visibility: visible; padding-bottom: 8px; }
 .you { display: flex; justify-content: flex-end; margin: 0 0 20px 12%; position: relative; }
 .you .words { background: var(--raised); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; padding: 9px 14px; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
 .you .files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
@@ -83,9 +83,10 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .prose table { border-collapse: collapse; font-size: 13.5px; }
 .prose th, .prose td { text-align: left; padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .prose th { color: var(--ink-2); font-weight: 600; }
-/* words fade in as they are written */
-.w { animation: ink 320ms ease-out; }
-@keyframes ink { from { opacity: 0; } }
+/* words come up in three steps as they are written (parts/beat.ts) */
+.w[data-age="0"] { -webkit-text-fill-color: color-mix(in srgb, currentColor 22%, transparent); }
+.w[data-age="1"] { -webkit-text-fill-color: color-mix(in srgb, currentColor 52%, transparent); }
+.w[data-age="2"] { -webkit-text-fill-color: color-mix(in srgb, currentColor 80%, transparent); }
 
 .code { border: 1px solid var(--line); border-radius: var(--r2); background: var(--well); overflow: hidden; max-width: 100%; }
 .code > header { display: flex; align-items: center; height: 32px; padding: 0 4px 0 13px; color: var(--ink-3); font-size: 12px; }
@@ -117,16 +118,13 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 /* a thin thread joins the steps of one stretch of work */
 .act:not(:last-child)::after { content: ""; position: absolute; left: 7.5px; top: 25px; bottom: -5px; width: 1px; background: var(--line-2); }
 .act > .body { margin: 4px 0 10px 24px; animation: show var(--calm); min-width: 0; }
-.running .verb, .busy .verb { animation: breathe 0.9s ease-in-out infinite alternate; }
 .term { font: 12px/1.6 var(--mono); background: var(--well); border: 1px solid var(--line); border-radius: var(--r2); padding: 10px 13px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-feature-settings: "calt" 0; }
 .term .cmd { color: var(--ink); }
 .term .cmd::before { content: "› "; color: var(--ink-3); }
 .busy { display: flex; align-items: center; gap: 10px; min-height: 30px; color: var(--ink-2); }
-/* three strokes that rise and fall while the model works; only transforms, so it costs next to nothing */
+/* three strokes that rise and fall while the model works */
 .pulse { width: 16px; height: 14px; display: flex; gap: 2.5px; align-items: center; flex: none; }
-.pulse i { width: 3px; height: 12px; border-radius: 2px; background: var(--mode, var(--ink-2)); animation: lift 0.9s ease-in-out infinite alternate; transform: scaleY(0.35); }
-.pulse i:nth-child(2) { animation-delay: -0.6s; } .pulse i:nth-child(3) { animation-delay: -0.3s; }
-@keyframes lift { to { transform: scaleY(1); } }
+.pulse i { width: 3px; height: 12px; border-radius: 2px; background: var(--mode, var(--ink-2)); }
 
 .thought { margin: 2px 0 12px; }
 .thought > button { display: flex; align-items: center; gap: 8px; color: var(--ink-3); min-height: 26px; border-radius: 5px; }
@@ -140,6 +138,8 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .notice.warning > svg.i { color: var(--need); }
 .ending { display: flex; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12.5px; min-height: 28px; }
 .ending .sum { margin-right: 6px; }
+.ending .again { opacity: 0; transition: opacity var(--fast); }
+.turn:hover .again, .again:focus-visible { opacity: 1; }
 
 /* ---------------------------------------------------------------- diffs */
 .diff { border: 1px solid var(--line); border-radius: var(--r2); overflow: hidden; background: var(--well); }
