@@ -16,8 +16,13 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::guard::Guard;
 use crate::policy::{is_private_ip, Action, Verdict};
 
+/// The guard of the session whose turn is running. Nobody is connected outside a turn, so without one everything is
+/// refused.
+pub type Current = Arc<std::sync::RwLock<Option<Arc<Guard>>>>;
+
 pub struct Proxy {
     pub port: u16,
+    pub current: Current,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -43,7 +48,8 @@ impl Proxy {
     }
 }
 
-pub async fn start(guard: Arc<Guard>) -> Result<Proxy> {
+pub async fn start() -> Result<Proxy> {
+    let current: Current = Default::default();
     // One of the ports the sandbox's firewall rules leave open; any port if all are taken (then only the
     // unenforced, proxy-setting mode works and the status says so).
     let mut listener = None;
@@ -58,16 +64,23 @@ pub async fn start(guard: Arc<Guard>) -> Result<Proxy> {
         None => TcpListener::bind("127.0.0.1:0").await?,
     };
     let port = listener.local_addr()?.port();
+    let shared = current.clone();
     let task = tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else { continue };
-            let guard = guard.clone();
+            let Ok((mut stream, _)) = listener.accept().await else {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await; // e.g. out of handles: don't spin
+                continue;
+            };
+            let guard = shared.read().unwrap().clone();
             tokio::spawn(async move {
-                let _ = handle(stream, guard).await;
+                match guard {
+                    Some(g) => drop(handle(stream, g).await),
+                    None => refuse(&mut stream, "403 Forbidden", "no task is running").await,
+                }
             });
         }
     });
-    Ok(Proxy { port, task })
+    Ok(Proxy { port, current, task })
 }
 
 async fn read_head(stream: &mut TcpStream) -> Result<(String, Vec<u8>)> {
@@ -149,7 +162,7 @@ async fn handle(mut client: TcpStream, guard: Arc<Guard>) -> Result<()> {
 
     let shown = format!("{host}:{port}");
     let action_name = if forward_head.is_some() { format!("{method} http") } else { "CONNECT".to_string() };
-    let mut event = guard.decide("network", &action_name, &shown, Action::Connect { host: host.clone(), port }).await;
+    let mut event = guard.decide("network", &action_name, &shown, Action::Connect { host: host.clone(), port }, || None).await.event;
     if event.verdict != Verdict::Allow {
         refuse(&mut client, "403 Forbidden", &event.reason).await;
         return Ok(());
@@ -160,7 +173,7 @@ async fn handle(mut client: TcpStream, guard: Arc<Guard>) -> Result<()> {
             event.verdict = Verdict::Deny;
             event.reason = why.clone();
             event.rule = "local-network".into();
-            guard.record(event);
+            guard.update(event);
             refuse(&mut client, "403 Forbidden", &why).await;
             return Ok(());
         }
@@ -180,9 +193,9 @@ async fn handle(mut client: TcpStream, guard: Arc<Guard>) -> Result<()> {
         upstream.write_all(&rest).await?;
     }
     let (sent, received) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await.unwrap_or((0, 0));
-    event.bytes_sent = sent + rest.len() as u64;
-    event.bytes_received = received;
-    guard.record(event);
+    event.sent = sent + rest.len() as u64;
+    event.received = received;
+    guard.update(event);
     Ok(())
 }
 

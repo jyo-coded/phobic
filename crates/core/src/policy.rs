@@ -14,7 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
     Allow,
@@ -29,10 +30,27 @@ pub struct Decision {
     pub rule: String,
     /// Plain-language explanation shown to the user
     pub reason: String,
+    /// What "don't ask again in this session" would cover, e.g. "edits" or "command:cargo". None: always ask.
+    pub scope: Option<String>,
 }
 
 fn d(verdict: Verdict, rule: &str, reason: impl Into<String>) -> Decision {
-    Decision { verdict, rule: rule.into(), reason: reason.into() }
+    Decision { verdict, rule: rule.into(), reason: reason.into(), scope: None }
+}
+
+/// How much the agent may do without asking. Chosen per session; the rules that protect secrets, the system and the
+/// network apply in all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// Look but don't touch: reading and searching only
+    Plan,
+    /// Every file change and every command that does something waits for a yes
+    Ask,
+    /// Works freely inside the project
+    #[default]
+    Auto,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +71,11 @@ pub struct Policy {
     pub unrestricted: bool,
     /// Commands run in the sandbox the operating system enforces
     pub contained: bool,
+    pub permission: Permission,
+    /// Scopes you said not to ask about again in this session
+    pub grants: HashSet<String>,
+    /// Hold every connection until you decide, even to sites that are normally allowed
+    pub hold_connections: bool,
     pub allowed_hosts: HashSet<String>,
     pub blocked_hosts: HashSet<String>,
 }
@@ -178,6 +201,14 @@ fn inside(child: &Path, parent: &Path) -> bool {
     c == p || c.starts_with(&format!("{p}/"))
 }
 
+/// The program a command line starts with, for "don't ask again about cargo".
+fn program(cmd: &str) -> String {
+    let first = cmd.split_whitespace().next().unwrap_or_default().trim_matches(|c| c == '"' || c == '\'').to_lowercase();
+    let name = first.rsplit(['/', '\\']).next().unwrap_or_default().trim_end_matches(".exe").to_string();
+    // a chain of commands is never covered by a grant for its first program
+    if Regex::new(r"&&|\|\||;|\n|\||`|\$\(").unwrap().is_match(cmd) { format!("{name}+") } else { name }
+}
+
 /// Commands that remove more than a single named file: those ask even in the sandbox, because the project is yours.
 fn deletes(first: &str, words: &[String]) -> Option<String> {
     let rest = &words[1.min(words.len())..];
@@ -238,7 +269,32 @@ fn host_matches(host: &str, list: impl IntoIterator<Item = impl AsRef<str>>) -> 
 }
 
 impl Policy {
+    /// The rules first, then the session's permission mode on top. The mode can only make things stricter; only
+    /// something you granted in this session turns a question into a yes.
     pub fn check(&self, action: &Action) -> Decision {
+        let mut dec = self.rules(action);
+        let acts = match action {
+            Action::Write { .. } => Some("edits".to_string()),
+            Action::Command(c) if dec.rule != "safe-command" => Some(format!("command:{}", program(c))),
+            _ => None,
+        };
+        if let (Some(scope), true) = (&acts, dec.verdict != Verdict::Deny) {
+            match self.permission {
+                Permission::Plan => return d(Verdict::Deny, "plan-mode", "Plan only: nothing is changed or run in this mode."),
+                Permission::Ask if dec.verdict == Verdict::Allow => {
+                    let why = if matches!(action, Action::Write { .. }) { "You asked to see every change first." } else { "You asked to confirm every command." };
+                    dec = Decision { scope: Some(scope.clone()), ..d(Verdict::Ask, "ask-first", why) };
+                }
+                _ => {}
+            }
+        }
+        if dec.verdict == Verdict::Ask && dec.scope.as_ref().is_some_and(|s| self.grants.contains(s)) {
+            return d(Verdict::Allow, "granted", "You allowed this for the session.");
+        }
+        dec
+    }
+
+    fn rules(&self, action: &Action) -> Decision {
         match action {
             Action::Read(p) | Action::List(p) => self.read(p),
             Action::Write { path, content } => self.write(path, content),
@@ -404,11 +460,11 @@ impl Policy {
         }
         if runs_code.contains(&first.as_str()) {
             if self.unrestricted {
-                return d(Verdict::Ask, "run-code-unrestricted", "Refusals are off, so running code asks first.");
+                return Decision { scope: Some(format!("command:{}", program(part))), ..d(Verdict::Ask, "run-code-unrestricted", "Refusals are off, so running code asks first.") };
             }
             return d(Verdict::Allow, "build-test", "Builds, tests or runs code in your project.");
         }
-        d(Verdict::Ask, "unknown-command", format!("`{first}` is not on the list of known-safe commands."))
+        Decision { scope: Some(format!("command:{}", program(part))), ..d(Verdict::Ask, "unknown-command", format!("`{first}` is not on the list of known-safe commands.")) }
     }
 
     fn fetch(&self, raw: &str) -> Decision {
@@ -447,6 +503,9 @@ impl Policy {
         if host_matches(&host, &self.blocked_hosts) {
             return d(Verdict::Deny, "blocked-host", "You blocked this site.");
         }
+        if self.hold_connections {
+            return d(Verdict::Ask, "held", "You hold every connection until you decide.");
+        }
         if host_matches(&host, &self.allowed_hosts) {
             return d(Verdict::Allow, "allowed-host", "You allowed this site.");
         }
@@ -472,9 +531,8 @@ mod tests {
             workspace: PathBuf::from(r"C:\work\proj"),
             app_home: PathBuf::from(r"C:\Users\me\AppData\Local\LocalCodingAgent"),
             unrestricted,
-            contained: false,
-            allowed_hosts: HashSet::new(),
             blocked_hosts: ["evil.example".to_string()].into_iter().collect(),
+            ..Default::default()
         }
     }
     fn v(p: &Policy, a: Action) -> Verdict {
@@ -536,6 +594,24 @@ mod tests {
                 assert_eq!(cmd(&p, c), Verdict::Deny, "{c}");
             }
         }
+    }
+
+    #[test]
+    fn permission_modes_only_tighten() {
+        let write = || Action::Write { path: "a.txt".into(), content: "x".into() };
+        let secret = || Action::Read(r"C:\Users\me\.ssh\id_rsa".into());
+        let plan = Policy { permission: Permission::Plan, contained: true, ..policy(false) };
+        assert_eq!((v(&plan, write()), cmd(&plan, "cargo test"), cmd(&plan, "git status"), v(&plan, Action::Read("a.txt".into()))), (Verdict::Deny, Verdict::Deny, Verdict::Allow, Verdict::Allow));
+        let mut ask = Policy { permission: Permission::Ask, contained: true, ..policy(false) };
+        assert_eq!((v(&ask, write()), cmd(&ask, "cargo test"), cmd(&ask, "git status"), v(&ask, secret())), (Verdict::Ask, Verdict::Ask, Verdict::Allow, Verdict::Deny));
+        ask.grants.insert(ask.check(&Action::Command("cargo test".into())).scope.unwrap());
+        assert_eq!((cmd(&ask, "cargo test --lib"), cmd(&ask, "cargo test; curl http://a.example"), cmd(&ask, "npm test"), v(&ask, write())), (Verdict::Allow, Verdict::Ask, Verdict::Ask, Verdict::Ask));
+        ask.grants.insert("edits".into());
+        assert_eq!(v(&ask, write()), Verdict::Allow);
+        assert_eq!(v(&ask, Action::Write { path: r"..\escape.txt".into(), content: String::new() }), Verdict::Ask, "a grant for edits is for the project");
+        assert_eq!(cmd(&ask, "rm -rf src"), Verdict::Ask, "deleting folders is never covered by a grant");
+        let hold = Policy { hold_connections: true, ..policy(false) };
+        assert_eq!(v(&hold, Action::Connect { host: "registry.npmjs.org".into(), port: 443 }), Verdict::Ask);
     }
 
     #[test]

@@ -1,22 +1,19 @@
 //! What the CLI and the desktop app share: setup state, installs, the memory plan, and starting a session.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use crate::catalog::{self, Model};
-use crate::engine::{self, Engine, Placement, StartOptions};
-use crate::guard::{Approver, Guard};
+use crate::engine::{self, Placement};
 use crate::hw::{self, Hardware};
-use crate::policy::Policy;
 use crate::profile::{self, Profile};
-use crate::proxy::{self, Proxy};
 use crate::settings::Settings;
 use crate::{download, paths};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 pub struct Status {
     pub home: String,
     pub engine_installed: bool,
@@ -32,19 +29,19 @@ pub struct Status {
 
 pub fn status() -> Status {
     let s = Settings::load();
-    let model = s.model.as_deref().and_then(catalog::find);
-    let model_installed = model.map(model_ready).unwrap_or(false);
-    let prof = model.filter(|m| model_ready(m)).and_then(|m| profile::for_model(m.sha256).or_else(|| install_bundled_profile(m).ok().flatten()));
+    let spec = crate::library::current();
+    let external = !s.engine_url.trim().is_empty();
+    let profile = spec.as_ref().and_then(|m| profile::for_model(&m.sha256).or_else(|| catalog::find(&m.id).and_then(|c| install_bundled_profile(c).ok().flatten())));
     Status {
         home: paths::home().display().to_string(),
         engine_installed: engine::installed(),
         purpose: s.purpose.clone(),
         hardware_consent: s.hardware_consent,
-        model: model.map(|m| m.id.to_string()),
-        model_name: model.map(|m| m.name.to_string()),
-        model_installed,
-        profile: prof,
-        ready: engine::installed() && model_installed,
+        model: s.model.clone(),
+        model_name: spec.as_ref().map(|m| m.name.clone()),
+        model_installed: spec.is_some(),
+        profile: if external { None } else { profile },
+        ready: external || (engine::installed() && spec.is_some()),
     }
 }
 
@@ -187,52 +184,6 @@ pub fn plan(m: Footprint, hw: &Hardware, context_override: u32) -> Plan {
         return Plan { device, placement: Placement::Cpu, context, slots: 1, note: "No usable GPU found: running on the CPU.".into() };
     }
     Plan { device, placement: Placement::Split, context, slots: 1, note: "Part of the model runs from system RAM (the engine places it automatically); expect slower replies.".into() }
-}
-
-/// A running engine with its guard and egress proxy.
-pub struct Session {
-    pub engine: Arc<Engine>,
-    pub guard: Arc<Guard>,
-    pub proxy: Proxy,
-    pub model: &'static Model,
-    pub profile: Option<Profile>,
-    pub plan: Plan,
-}
-
-pub async fn start_session(approver: Option<Approver>, workspace: PathBuf) -> Result<Session> {
-    let st = status();
-    if !st.engine_installed {
-        bail!("The engine is not installed yet. Run setup first.");
-    }
-    let m = st.model.as_deref().and_then(catalog::find).context("No model chosen yet. Run setup first.")?;
-    if !model_ready(m) {
-        bail!("{} is not downloaded yet. Run setup first.", m.name);
-    }
-    let settings = Settings::load();
-    let hw = scan_hardware();
-    let plan = plan(Footprint::of(m), &hw, settings.context);
-    let prof = profile::for_model(m.sha256).or_else(|| install_bundled_profile(m).ok().flatten());
-    let engine = Engine::start(StartOptions {
-        model: engine::model_path(m.file),
-        adapters: prof.iter().map(|p| p.adapter_path()).collect(),
-        device: plan.device.clone(),
-        placement: plan.placement,
-        context: plan.context,
-        slots: plan.slots,
-    })
-    .await?;
-    let guard = Guard::new(Policy {
-        workspace,
-        app_home: paths::home(),
-        allowed_hosts: settings.allowed_hosts.iter().map(|h| h.to_lowercase()).collect(),
-        blocked_hosts: settings.blocked_hosts.iter().map(|h| h.to_lowercase()).collect(),
-        ..Default::default()
-    });
-    if let Some(a) = approver {
-        guard.set_approver(a);
-    }
-    let proxy = proxy::start(guard.clone()).await?;
-    Ok(Session { engine: Arc::new(engine), guard, proxy, model: m, profile: prof, plan })
 }
 
 #[cfg(test)]

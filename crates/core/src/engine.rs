@@ -28,7 +28,8 @@ const ENGINE_ZIP: &str = "llama-b12977-bin-win-vulkan-x64.zip";
 const ENGINE_SHA256: &str = "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f";
 
 /// Which behavior a request runs with.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 #[serde(tag = "kind", content = "strength", rename_all = "lowercase")]
 pub enum Mode {
     /// The original model, bit for bit (adapter at scale 0, removed from the compute graph).
@@ -105,7 +106,8 @@ pub async fn install(progress: download::Progress<'_>) -> Result<()> {
 }
 
 /// Where the model's weights live.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 #[serde(rename_all = "snake_case")]
 pub enum Placement {
     /// Everything on the GPU
@@ -153,7 +155,48 @@ pub struct ChatResult {
     pub tokens_per_s: f64,
 }
 
+/// Pieces of a reply as they arrive.
+pub enum Delta<'a> {
+    Text(&'a str),
+    /// Reasoning models think before they answer
+    Thinking(&'a str),
+    /// The model is writing a tool call; `arguments` is everything so far
+    Call { name: &'a str, arguments: &'a str },
+}
+
+pub type OnDelta<'a> = &'a mut (dyn FnMut(Delta<'_>) + Send);
+
+/// What the agent loop needs from a model. The engine implements it; tests use a scripted one.
+pub trait Brain: Send + Sync {
+    /// Context size in tokens
+    fn context(&self) -> u32;
+    fn chat<'a>(&'a self, messages: &'a [Value], tools: &'a [Value], mode: Mode, max_tokens: u32, on: OnDelta<'a>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ChatResult>> + Send + 'a>>;
+}
+
+impl Brain for Engine {
+    fn context(&self) -> u32 {
+        self.context
+    }
+    fn chat<'a>(&'a self, messages: &'a [Value], tools: &'a [Value], mode: Mode, max_tokens: u32, on: OnDelta<'a>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ChatResult>> + Send + 'a>> {
+        Box::pin(Engine::chat(self, messages, tools, mode, max_tokens, on))
+    }
+}
+
+/// Small models sometimes get stuck repeating a few characters until they run out of room, which can take minutes.
+/// True when the end of the text has been nothing but one short repeated piece for a while.
+fn stuck(text: &str) -> bool {
+    const TAIL: usize = 420;
+    let b = text.as_bytes();
+    if b.len() < TAIL {
+        return false;
+    }
+    let tail = &b[b.len() - TAIL..];
+    (1..=60).any(|p| tail[p..] == tail[..TAIL - p])
+}
+
 pub struct Engine {
+    /// The model name an external engine expects; None for our own engine
+    external: Option<String>,
     _job: Option<crate::job::Job>,
     child: Mutex<Option<Child>>,
     pub url: String,
@@ -222,7 +265,7 @@ impl Engine {
             "--jinja".into(),
             "-fa".into(), "on".into(),
             "-ctk".into(), "q8_0".into(), "-ctv".into(), "q8_0".into(), // near-lossless; halves the KV cache
-            "--cache-ram".into(), "2048".into(),
+            "--cache-ram".into(), "1024".into(), // conversations parked in RAM while another one is active
             "--no-webui".into(),
         ];
         if let Some(dev) = &opts.device {
@@ -262,6 +305,7 @@ impl Engine {
         }
 
         let mut engine = Engine {
+            external: None,
             _job: job,
             child: Mutex::new(Some(child)),
             url: format!("http://127.0.0.1:{port}"),
@@ -295,7 +339,39 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Uses a server that is already running (Colibri, LM Studio, Ollama, vLLM, …) through the OpenAI-compatible API.
+    /// The refusal switch needs our own engine, so it is off here. Only servers on this computer are accepted: the
+    /// promise that nothing leaves the machine must hold.
+    pub async fn connect(address: &str, model: &str, context: u32) -> Result<Engine> {
+        let url = url::Url::parse(address.trim()).context("That is not a valid address. It should look like http://127.0.0.1:1234")?;
+        if !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
+            bail!("Only engines on this computer can be used, so your code stays here.");
+        }
+        let base = address.trim().trim_end_matches('/').trim_end_matches("/v1").to_string();
+        let client = reqwest::Client::builder().build()?;
+        let list: Value = client.get(format!("{base}/v1/models")).timeout(Duration::from_secs(8)).send().await.context("Nothing answers at that address. Is the engine running?")?.error_for_status()?.json().await.context("The address answers, but not like an OpenAI-compatible engine.")?;
+        let models = list["data"].as_array().cloned().unwrap_or_default();
+        let entry = models.iter().find(|m| model.is_empty() || m["id"] == model).context("The engine doesn't offer that model.")?;
+        // llama.cpp says how much context a conversation has; others may not
+        let props: Value = match client.get(format!("{base}/props")).timeout(Duration::from_secs(4)).send().await {
+            Ok(r) => r.json().await.unwrap_or_default(),
+            Err(_) => Value::Null,
+        };
+        let known = props["default_generation_settings"]["n_ctx"].as_u64().or_else(|| ["max_model_len", "context_length", "max_context_length"].iter().find_map(|k| entry[*k].as_u64()));
+        Ok(Engine { external: Some(entry["id"].as_str().unwrap_or_default().to_string()), _job: None, child: Mutex::new(None), url: base, api_key: String::new(), has_profile: false, n_adapters: 0, context: if context > 0 { context } else { known.unwrap_or(16384).min(131_072) as u32 }, slots: 1, load_seconds: 0.0, client })
+    }
+
+    pub fn is_external(&self) -> bool {
+        self.external.is_some()
+    }
+    pub fn external_model(&self) -> Option<&str> {
+        self.external.as_deref()
+    }
+
     fn exited(&self) -> Option<i32> {
+        if self.external.is_some() {
+            return None;
+        }
         let mut guard = self.child.lock().unwrap();
         match guard.as_mut().map(|c| c.try_wait()) {
             Some(Ok(Some(status))) => Some(status.code().unwrap_or(-1)),
@@ -355,8 +431,22 @@ impl Engine {
         Ok(r.json().await?)
     }
 
-    /// Streams a chat completion. `on_text` receives visible text as it arrives.
-    pub async fn chat(&self, messages: &[Value], tools: &[Value], mode: Mode, max_tokens: u32, on_text: &mut (dyn FnMut(&str) + Send)) -> Result<ChatResult> {
+    /// Reads a conversation into the cache of `mode` without answering, so the next real message starts at once.
+    /// Used right after switching modes, while you are still typing.
+    pub async fn warm(&self, messages: &[Value], tools: &[Value], mode: Mode) -> Result<()> {
+        let mut body = json!({"messages": messages, "max_tokens": 1, "temperature": 0, "cache_prompt": true});
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        for (k, v) in self.mode_fields(mode).as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        self.client.post(format!("{}/v1/chat/completions", self.url)).bearer_auth(&self.api_key).json(&body).send().await?.error_for_status()?.bytes().await?;
+        Ok(())
+    }
+
+    /// Streams a chat completion; `on` receives the pieces as they arrive. Dropping the future stops the engine.
+    pub async fn chat(&self, messages: &[Value], tools: &[Value], mode: Mode, max_tokens: u32, on: OnDelta<'_>) -> Result<ChatResult> {
         let mut body = json!({
             "messages": messages,
             "stream": true,
@@ -375,6 +465,13 @@ impl Engine {
         }
         for (k, v) in self.mode_fields(mode).as_object().unwrap() {
             body[k] = v.clone();
+        }
+        if let Some(m) = &self.external {
+            body["model"] = json!(m);
+            for k in ["dry_multiplier", "dry_allowed_length", "cache_prompt"] {
+                body.as_object_mut().unwrap().remove(k); // llama.cpp's own options
+            }
+            body["stream_options"] = json!({"include_usage": true});
         }
         let resp = self
             .client
@@ -407,30 +504,40 @@ impl Engine {
                 if let Some(err) = v.get("error") {
                     return Err(anyhow!("engine error: {err}"));
                 }
-                apply_delta(&v, &mut result, on_text);
+                apply_delta(&v, &mut result, on);
+                if stuck(&result.content) || result.tool_calls.last().is_some_and(|c| stuck(&c.arguments)) {
+                    result.finish_reason = "stuck".into();
+                    result.tool_calls.pop(); // unfinished
+                    return Ok(result); // dropping the stream stops the engine
+                }
             }
         }
         Ok(result)
     }
 }
 
-fn apply_delta(v: &Value, result: &mut ChatResult, on_text: &mut (dyn FnMut(&str) + Send)) {
+fn apply_delta(v: &Value, result: &mut ChatResult, on: OnDelta<'_>) {
     if let Some(t) = v.get("timings") {
         result.prompt_tokens = t["prompt_n"].as_u64().unwrap_or(0);
         result.cached_tokens = t["cache_n"].as_u64().unwrap_or(0);
         result.generated_tokens = t["predicted_n"].as_u64().unwrap_or(0);
         result.tokens_per_s = t["predicted_per_second"].as_f64().unwrap_or(0.0);
+    } else if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+        result.cached_tokens = u["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0);
+        result.prompt_tokens = u["prompt_tokens"].as_u64().unwrap_or(0).saturating_sub(result.cached_tokens);
+        result.generated_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
     }
     let Some(choice) = v["choices"].get(0) else { return };
     if let Some(r) = choice["finish_reason"].as_str() {
         result.finish_reason = r.to_string();
     }
     let delta = &choice["delta"];
-    if let Some(text) = delta["content"].as_str() {
-        if !text.is_empty() {
-            result.content.push_str(text);
-            on_text(text);
-        }
+    if let Some(text) = delta["reasoning_content"].as_str().or(delta["reasoning"].as_str()).filter(|t| !t.is_empty()) {
+        on(Delta::Thinking(text));
+    }
+    if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+        result.content.push_str(text);
+        on(Delta::Text(text));
     }
     if let Some(calls) = delta["tool_calls"].as_array() {
         for call in calls {
@@ -448,6 +555,7 @@ fn apply_delta(v: &Value, result: &mut ChatResult, on_text: &mut (dyn FnMut(&str
             if let Some(args) = call["function"]["arguments"].as_str() {
                 slot.arguments.push_str(args);
             }
+            on(Delta::Call { name: &slot.name, arguments: &slot.arguments });
         }
     }
 }
@@ -473,16 +581,22 @@ mod tests {
 
     #[test]
     fn mode_fields_are_always_explicit() {
-        let e = Engine { _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
+        let e = Engine { external: None, _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
         assert_eq!(e.mode_fields(Mode::Original), json!({"lora": [{"id": 0, "scale": 0.0}], "id_slot": 0}));
         assert_eq!(e.mode_fields(Mode::Unrestricted(0.875)), json!({"lora": [{"id": 0, "scale": 0.875}], "id_slot": 1}));
+    }
+
+    #[test]
+    fn endless_repetition_is_noticed() {
+        assert!(stuck(&"\\'".repeat(300)) && stuck(&format!("words = [{}", "'a', ".repeat(120))));
+        assert!(!stuck(&"=".repeat(100)) && !stuck(include_str!("engine.rs")));
     }
 
     #[test]
     fn streamed_tool_calls_are_assembled() {
         let mut r = ChatResult::default();
         let mut seen = String::new();
-        let mut sink = |t: &str| seen.push_str(t);
+        let mut sink = |d: Delta<'_>| if let Delta::Text(t) = d { seen.push_str(t) };
         for d in [
             json!({"choices": [{"delta": {"content": "Let me look."}}]}),
             json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "read_file", "arguments": "{\"pa"}}]}}]}),

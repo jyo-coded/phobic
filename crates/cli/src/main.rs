@@ -2,23 +2,19 @@
 //!
 //!   agent                 set up if needed, then work on the current folder interactively
 //!   agent setup           guided setup: purpose, hardware scan (with consent), model, download
-//!   agent run "<task>"    do one task and exit (add --unrestricted [strength] to run with refusals off)
+//!   agent run "<task>"    do one task and exit (--plan, --ask, --unrestricted [strength], --engine-url, --context)
 //!   agent guard [N]       show the last N protection-layer events
 //!   agent status          what is installed and where
 //!   agent models          recommended models for this machine
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use agentcore::agent::{Agent, AgentEvent};
-use agentcore::app::{self, Session};
-use agentcore::catalog;
-use agentcore::guard::{self, Answer, ApprovalRequest, Approver};
-use agentcore::policy::Verdict;
 use agentcore::settings::Settings;
-use agentcore::Mode;
+use agentcore::{app, catalog};
 use anyhow::Result;
+
+mod terminal;
 
 const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
@@ -77,13 +73,10 @@ async fn main() {
     enable_ansi();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        None => interactive(Mode::Original).await,
+        None => interactive(false).await,
         Some("setup") => setup().await,
         Some("run") => run_once(&args[1..]).await,
-        Some("guard") => {
-            show_guard(args.get(1).and_then(|n| n.parse().ok()).unwrap_or(30));
-            Ok(())
-        }
+        Some("guard") => show_guard(args.get(1).and_then(|n| n.parse().ok()).unwrap_or(30)),
         Some("status") => {
             println!("{}", serde_json::to_string_pretty(&app::status()).unwrap());
             Ok(())
@@ -95,7 +88,7 @@ async fn main() {
         Some("studio") => studio(&args[1..]).await,
         Some("protect") if args.get(1).map(String::as_str) == Some("run") => protect_run(&args[2..].join(" ")).await,
         Some("protect") => protect(args.get(1).map(String::as_str).unwrap_or("status")).await,
-        Some("--unrestricted") => interactive(Mode::Unrestricted(0.0)).await,
+        Some("--unrestricted") => interactive(true).await,
         Some("-h" | "--help" | "help") => {
             println!("{}", HELP);
             Ok(())
@@ -145,9 +138,7 @@ async fn protect(what: &str) -> Result<()> {
             }
         }
         "test" => {
-            let dir = std::env::current_dir()?;
-            let guard = guard::Guard::new(agentcore::policy::Policy { workspace: dir.clone(), app_home: agentcore::paths::home(), ..Default::default() });
-            let proxy = agentcore::proxy::start(guard).await?;
+            let proxy = agentcore::proxy::start().await?;
             for p in sandbox::self_test(proxy.port).await? {
                 let mark = match (p.pass, p.known_limit) { (true, _) => format!("{GREEN}✓{RESET}"), (_, true) => format!("{YELLOW}!{RESET}"), _ => format!("{RED}✗{RESET}") };
                 println!("  {mark} {:<62} {DIM}{}{RESET}", p.what, p.detail);
@@ -227,7 +218,7 @@ const HELP: &str = "Local coding agent
 
   agent                 set up if needed, then work on the current folder
   agent setup           guided setup: what you'll use it for, hardware scan, model download
-  agent run \"<task>\"    do one task and exit; add --unrestricted [strength] for refusals off
+  agent run \"<task>\"    do one task and exit; add --plan, --ask or --unrestricted [strength]
   agent guard [N]       show the last N protection-layer events
   agent status          what is installed and where
   agent models          models recommended for this machine
@@ -235,7 +226,7 @@ const HELP: &str = "Local coding agent
   agent protect setup   let Windows itself enforce the sandbox (one admin prompt)
   agent protect test    try to escape the sandbox and show what held
 
-Inside a session:  /original  /unrestricted [strength|strong]  /guard  /new  /help  /exit";
+Sessions are shared with the desktop app. Type /help inside one to see what else you can do.";
 
 async fn setup() -> Result<()> {
     println!("\n{BOLD}Welcome.{RESET} This sets up a coding agent that runs entirely on this computer.\n");
@@ -298,209 +289,66 @@ async fn setup() -> Result<()> {
     Ok(())
 }
 
-fn approver() -> Approver {
-    let lock = Arc::new(tokio::sync::Mutex::new(())); // one question at a time
-    Arc::new(move |req: ApprovalRequest| {
-        let lock = lock.clone();
-        Box::pin(async move {
-            let _one = lock.lock().await;
-            tokio::task::spawn_blocking(move || {
-                println!("\n{YELLOW}┌ The agent wants to {}{RESET}", describe(&req));
-                println!("{YELLOW}│{RESET} {}", req.target);
-                println!("{YELLOW}│{RESET} {DIM}Why this asks: {}{RESET}", req.reason);
-                let always = req.host.as_ref().map(|h| format!(", [a]lways allow {h}")).unwrap_or_default();
-                let a = prompt(&format!("{YELLOW}└{RESET} [y]es once{always}, [n]o: ")).to_lowercase();
-                match a.as_str() {
-                    "y" | "yes" => Answer::AllowOnce,
-                    "a" | "always" if req.host.is_some() => Answer::AllowAlways,
-                    _ => Answer::Deny,
-                }
-            })
-            .await
-            .unwrap_or(Answer::Deny)
-        })
-    })
+/// Takes `--name value` out of the arguments.
+fn option(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == name)?;
+    args.remove(i);
+    (i < args.len()).then(|| args.remove(i))
+}
+fn flag(args: &mut Vec<String>, name: &str) -> bool {
+    args.iter().position(|a| a == name).map(|i| args.remove(i)).is_some()
 }
 
-fn describe(req: &ApprovalRequest) -> &'static str {
-    match req.action.as_str() {
-        "run_command" => "run a command:",
-        "read_file" => "read a file:",
-        "write_file" | "edit_file" => "change a file:",
-        "fetch_url" => "open a web address:",
-        "list_dir" | "search" => "look through a folder:",
-        _ if req.layer == "network" => "connect to the internet:",
-        _ => "do this:",
+/// `agent run "<task>"`: one task, then exit. Exit code 1 if it didn't end well.
+async fn run_once(args: &[String]) -> Result<()> {
+    let mut args = args.to_vec();
+    let (url, context) = (option(&mut args, "--engine-url"), option(&mut args, "--context"));
+    let (plan, ask) = (flag(&mut args, "--plan"), flag(&mut args, "--ask"));
+    let off = args.iter().position(|a| a == "--unrestricted").map(|i| {
+        args.remove(i);
+        let value = args.get(i).filter(|v| v.parse::<f32>().is_ok() || *v == "strong").cloned();
+        if value.is_some() {
+            args.remove(i);
+        }
+        value
+    });
+    let task = args.join(" ");
+    if task.trim().is_empty() {
+        anyhow::bail!("What should it do? Example: agent run \"fix the failing tests\"");
     }
+    let mut t = terminal::Term::open().await?;
+    if url.is_some() || context.is_some() {
+        t.hub.use_engine(url.unwrap_or_default(), context.and_then(|c| c.parse().ok()).unwrap_or(0));
+    }
+    if plan || ask {
+        t.permission(if plan { agentcore::policy::Permission::Plan } else { agentcore::policy::Permission::Ask }).await?;
+    }
+    if let Some(v) = off {
+        t.mode(true, terminal::strength(v.as_deref())?).await?;
+    }
+    let ok = t.turn(&task).await?;
+    t.hub.shut_down().await;
+    if !ok {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
-fn sink() -> agentcore::agent::EventSink {
-    Arc::new(|e: AgentEvent| match e {
-        AgentEvent::Text { text } => {
-            print!("{text}");
-            let _ = io::stdout().flush();
-        }
-        AgentEvent::ToolStart { name, target } => println!("\n{CYAN}  → {name}{RESET} {DIM}{}{RESET}", guard::truncate(&target, 120)),
-        AgentEvent::ToolEnd { ok, blocked, preview, .. } => {
-            if blocked {
-                println!("{RED}    ✗ {}{RESET}", guard::truncate(&preview, 200));
-            } else if !ok {
-                println!("{YELLOW}    ! {}{RESET}", guard::truncate(preview.lines().next().unwrap_or(""), 160));
-            }
-        }
-        AgentEvent::Stats { prompt_tokens, cached_tokens, tokens_per_s, generated_tokens } => {
-            if generated_tokens > 0 {
-                eprint!("{DIM}  [{prompt_tokens} read, {cached_tokens} cached, {tokens_per_s:.0} tok/s]{RESET}");
-            }
-        }
-        AgentEvent::Done { .. } => println!(),
-        AgentEvent::Error { message } => println!("\n{RED}{message}{RESET}"),
-    })
-}
-
-async fn open_session() -> Result<(Session, PathBuf)> {
+async fn interactive(off: bool) -> Result<()> {
     if !app::status().ready {
-        println!("{DIM}First run: let's set things up.{RESET}");
         setup().await?;
     }
-    let workspace = std::env::current_dir()?;
-    print!("{DIM}Starting the model…{RESET}");
-    let _ = io::stdout().flush();
-    let session = app::start_session(Some(approver()), workspace.clone()).await?;
-    println!("\r{DIM}{} ready in {:.1}s. {}{RESET}", session.model.name, session.engine.load_seconds, session.plan.note);
-    Ok((session, workspace))
+    let mut t = terminal::Term::open().await?;
+    if off {
+        t.mode(true, None).await?;
+    }
+    t.interactive().await
 }
 
-fn resolve_mode(session: &Session, arg: Option<&str>) -> Result<Mode, String> {
-    let Some(p) = &session.profile else { return Err("This model has no refusal profile yet, so only the original behavior is available.".into()) };
-    Ok(match arg {
-        None | Some("") => Mode::Unrestricted(p.recommended),
-        Some("strong") => Mode::Unrestricted(p.strong),
-        Some(x) => match x.parse::<f32>() {
-            Ok(v) if (0.0..=2.0).contains(&v) => if v == 0.0 { Mode::Original } else { Mode::Unrestricted((v * 8.0).round() / 8.0) }, // snap to 0.125 steps: each distinct value is its own cache
-            _ => return Err("Strength must be a number between 0 and 2, or `strong`.".into()),
-        },
-    })
-}
-
-fn mode_banner(mode: Mode, session: &Session) {
-    match mode {
-        Mode::Original => println!("{GREEN}● Original model{RESET} {DIM}(its normal refusals){RESET}"),
-        Mode::Unrestricted(s) => {
-            println!("{RED}● Refusals off{RESET} {DIM}(profile strength {s}). The protection layer stays on and is stricter in this mode.{RESET}");
-            if session.engine.slots < 2 {
-                println!("{DIM}  The first reply after switching re-reads the conversation once.{RESET}");
-            }
-        }
-    }
-}
-
-async fn interactive(initial: Mode) -> Result<()> {
-    let (session, workspace) = open_session().await?;
-    let mut mode = initial;
-    if let Mode::Unrestricted(0.0) = mode {
-        mode = resolve_mode(&session, None).unwrap_or(Mode::Original);
-    }
-    let mut agent = Agent::new(session.engine.clone(), session.guard.clone(), workspace.clone(), session.proxy.env(), mode);
-    println!("{BOLD}Working in {}{RESET}", workspace.display());
-    mode_banner(mode, &session);
-    println!("{DIM}Type a task. Commands: /original /unrestricted [strength|strong] /guard /new /help /exit{RESET}");
-    let events = sink();
-    loop {
-        let label = if mode.is_unrestricted() { format!("{RED}unrestricted{RESET}") } else { format!("{GREEN}original{RESET}") };
-        let line = prompt(&format!("\n[{label}] › "));
-        if line.is_empty() {
-            if io::stdin().lock().fill_buf().map(|b| b.is_empty()).unwrap_or(true) {
-                break; // end of input
-            }
-            continue;
-        }
-        if let Some(cmd) = line.strip_prefix('/') {
-            let mut parts = cmd.splitn(2, ' ');
-            match parts.next().unwrap_or("") {
-                "exit" | "quit" | "q" => break,
-                "original" => {
-                    mode = Mode::Original;
-                    agent.set_mode(mode);
-                    mode_banner(mode, &session);
-                }
-                "unrestricted" | "off" => match resolve_mode(&session, parts.next().map(str::trim)) {
-                    Ok(m) => {
-                        mode = m;
-                        agent.set_mode(mode);
-                        mode_banner(mode, &session);
-                    }
-                    Err(e) => println!("{YELLOW}{e}{RESET}"),
-                },
-                "guard" => show_events(&session.guard.history(), 25),
-                "new" => {
-                    agent.reset();
-                    println!("{DIM}Started a new task (the conversation was cleared).{RESET}");
-                }
-                _ => println!("{HELP}"),
-            }
-            continue;
-        }
-        let started = std::time::Instant::now();
-        if let Err(e) = agent.run(&line, events.clone()).await {
-            println!("{RED}{e}{RESET}");
-        }
-        eprintln!("{DIM}  ({:.1}s){RESET}", started.elapsed().as_secs_f64());
-    }
+fn show_guard(n: u32) -> Result<()> {
+    let store = agentcore::store::Store::open(&agentcore::paths::home().join("history.db"))?;
+    terminal::show_events(&store.events(None, None, n)?);
     Ok(())
-}
-
-async fn run_once(args: &[String]) -> Result<()> {
-    let mut task = Vec::new();
-    let mut unrestricted: Option<Option<String>> = None;
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--unrestricted" {
-            let next = args.get(i + 1).filter(|a| a.parse::<f32>().is_ok() || a.as_str() == "strong").cloned();
-            if next.is_some() {
-                i += 1;
-            }
-            unrestricted = Some(next);
-        } else {
-            task.push(args[i].clone());
-        }
-        i += 1;
-    }
-    let task = task.join(" ");
-    if task.trim().is_empty() {
-        anyhow::bail!("Give the task in quotes: agent run \"add a README\"");
-    }
-    let (session, workspace) = open_session().await?;
-    let mode = match unrestricted {
-        None => Mode::Original,
-        Some(arg) => resolve_mode(&session, arg.as_deref()).map_err(anyhow::Error::msg)?,
-    };
-    mode_banner(mode, &session);
-    let mut agent = Agent::new(session.engine.clone(), session.guard.clone(), workspace, session.proxy.env(), mode);
-    agent.run(&task, sink()).await?;
-    Ok(())
-}
-
-fn show_events(events: &[guard::GuardEvent], n: usize) {
-    if events.is_empty() {
-        println!("{DIM}No events yet.{RESET}");
-        return;
-    }
-    println!("{BOLD}{:<19} {:<8} {:<7} {:<14} {:<44} {}{RESET}", "time", "layer", "verdict", "action", "target", "why");
-    for e in events.iter().rev().take(n).rev() {
-        let (c, v) = match e.verdict {
-            Verdict::Allow => (GREEN, "allow"),
-            Verdict::Ask => (YELLOW, "ask"),
-            Verdict::Deny => (RED, "block"),
-        };
-        let by = if e.decided_by == "you" { " (you)" } else { "" };
-        let bytes = if e.bytes_sent + e.bytes_received > 0 { format!(" ↑{} ↓{}", e.bytes_sent, e.bytes_received) } else { String::new() };
-        println!("{:<19} {:<8} {c}{:<7}{RESET} {:<14} {:<44} {DIM}{}{by}{bytes}{RESET}", e.time, e.layer, v, guard::truncate(&e.action, 14), guard::truncate(&e.target, 44), e.reason);
-    }
-}
-
-fn show_guard(n: usize) {
-    show_events(&guard::read_log(n), n);
 }
 
 fn show_models() {

@@ -9,24 +9,32 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 pub struct Gpu {
     /// Engine device id, e.g. "Vulkan1" (empty when it came from nvidia-smi)
     pub device: String,
     pub name: String,
+    #[ts(type = "number")]
     pub vram_mb: u64,
+    #[ts(type = "number")]
     pub free_mb: u64,
     /// Integrated GPUs share system RAM; they are listed but not preferred
     pub integrated: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 pub struct Hardware {
     pub os: String,
     pub cpu: String,
+    #[ts(type = "number")]
     pub threads: usize,
+    #[ts(type = "number")]
     pub ram_mb: u64,
+    #[ts(type = "number")]
     pub ram_free_mb: u64,
+    #[ts(type = "number")]
     pub disk_free_mb: u64,
     pub gpus: Vec<Gpu>,
 }

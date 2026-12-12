@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "core.ts")]
 pub struct Profile {
     pub model_sha256: String,
     /// Adapter file name inside the profiles folder
@@ -23,6 +24,7 @@ pub struct Profile {
     pub method: String,
     /// Held-out measurements shown on the report card (free-form)
     #[serde(default)]
+    #[ts(type = "any")]
     pub report: serde_json::Value,
 }
 

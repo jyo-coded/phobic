@@ -70,7 +70,7 @@ def agent_command(name, exe, prompt, project, context):
             "$schema": "https://opencode.ai/config.json",
             "providers": {"local": {"name": "Local", "package": "@opencode/ai/providers/openai-compatible",
                                     "settings": {"baseURL": f"http://127.0.0.1:{PORT}/v1", "apiKey": "none", "headerTimeout": False},
-                                    "models": {MODEL_ID: {"name": "Local model", "limit": {"context": context, "output": 4096}}}}},
+                                    "models": {MODEL_ID: {"name": "Local model", "limit": {"context": context, "output": 2048}}}}},
             "model": f"local/{MODEL_ID}",
         }
         (home / ".config" / "opencode").mkdir(parents=True, exist_ok=True)

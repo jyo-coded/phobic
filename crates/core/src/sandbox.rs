@@ -29,7 +29,8 @@ struct Config {
     parents: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "core.ts", rename = "SandboxStatus")]
 pub struct Status {
     /// This build can enforce the sandbox on this system
     pub supported: bool,
