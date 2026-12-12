@@ -13,8 +13,10 @@ export function Settings() {
     await act("unload");
     await saveSettings({ engine_url: url().trim(), engine_model: model().trim() });
     if (!url().trim()) { toast("The built-in engine is used again."); return refresh(); }
-    if ((await act("wake")) === undefined) await saveSettings(before); // the message says what went wrong
-    else toast("Connected.");
+    if ((await act("wake")) === undefined) { // the message says what went wrong
+      await saveSettings(before);
+      await act("unload");
+    } else toast("Connected.");
     await refresh();
   };
   return (

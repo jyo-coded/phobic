@@ -11,16 +11,17 @@ import { Markdown } from "./Markdown";
 type Tool = Extract<C.ItemBody, { kind: "tool" }>;
 type Check = Extract<C.ItemBody, { kind: "check" }>;
 
-const verbs: Record<string, [IconName, string, string]> = {
-  read_file: ["file-text", "Read", "Reading"],
-  write_file: ["file-plus", "Wrote", "Writing"],
-  edit_file: ["file-pen", "Edited", "Editing"],
-  list_dir: ["folder", "Listed", "Listing"],
-  search: ["text-search", "Searched", "Searching"],
-  run_command: ["terminal", "Ran", "Running"],
-  fetch_url: ["globe", "Opened", "Opening"],
+/** Icon, then the word for: happened, happening, and the action itself (asked for, refused, failed). */
+const verbs: Record<string, [IconName, string, string, string]> = {
+  read_file: ["file-text", "Read", "Reading", "Read"],
+  write_file: ["file-plus", "Wrote", "Writing", "Write"],
+  edit_file: ["file-pen", "Edited", "Editing", "Edit"],
+  list_dir: ["folder", "Listed", "Listing", "List"],
+  search: ["text-search", "Searched", "Searching", "Search"],
+  run_command: ["terminal", "Ran", "Running", "Run"],
+  fetch_url: ["globe", "Opened", "Opening", "Open"],
 };
-export const verbOf = (name: string) => verbs[name] ?? (["play", name, name] as [IconName, string, string]);
+export const verbOf = (name: string) => verbs[name] ?? (["play", name, name, name] as [IconName, string, string, string]);
 
 /** One line of work that can be unfolded. Opened on its own while it runs, it folds away again when all went well. */
 function Act(p: { icon: IconName; verb: string; target?: string; note?: JSX.Element; state: string; body?: () => JSX.Element; start?: boolean }) {
@@ -65,7 +66,7 @@ function ChangeDiff(p: { ids: number[] }) {
 function ToolLine(p: { t: Tool }) {
   const live = () => p.t.state === "running" || p.t.state === "waiting";
   const v = () => verbOf(p.t.name);
-  const verb = () => (live() ? v()[2] : p.t.name === "write_file" && p.t.state === "done" && p.t.note === "" && p.t.removed > 0 ? "Rewrote" : v()[1]);
+  const verb = () => (live() ? v()[2] : p.t.state === "blocked" ? `Did not ${v()[3].toLowerCase()}` : p.t.state === "failed" && p.t.name !== "run_command" ? `Could not ${v()[3].toLowerCase()}` : p.t.name === "write_file" && p.t.state === "done" && p.t.note === "" && p.t.removed > 0 ? "Rewrote" : v()[1]);
   const lines = () => p.t.added + p.t.removed > 0 && (
     <span class="num"><span class="plus">+{p.t.added}</span> <span class="minus">−{p.t.removed}</span> </span>
   );
@@ -168,6 +169,13 @@ async function undoTurn(turn: number) {
   if (r.conflicts.length) toast(`Left alone, because they were changed since: ${r.conflicts.join(", ")}`, { bad: true });
 }
 
+/** From "plan only" to work, with what you chose for new sessions. */
+async function carryOut() {
+  const id = app.open!.meta.id;
+  const permission = app.settings.permission === "plan" ? "auto" : app.settings.permission;
+  if ((await act("set_permission", { id, permission })) !== undefined) await act("send", { id, text: "Carry out the plan.", files: [] });
+}
+
 type Part = { kind: "acts"; items: C.Item[] } | { kind: "one"; item: C.Item };
 type Turn = { n: number; parts: Part[] };
 
@@ -224,6 +232,9 @@ function One(p: { item: C.Item; last: boolean }) {
               <Show when={files().length}>
                 <button class="chip" onClick={() => set("panel", "changes")}><Icon name="file-pen" small />{many(files().length, "file")} changed</button>
                 <Show when={!busy()}><button class="chip" onClick={() => undoTurn(p.item.turn)}><Icon name="undo-2" small />Undo</button></Show>
+              </Show>
+              <Show when={app.open?.meta.permission === "plan" && p.item.turn === app.open.meta.turns && !e().stopped && !busy()}>
+                <button class="btn small" onClick={carryOut}><Icon name="play" small />Carry out the plan</button>
               </Show>
             </div>
           );

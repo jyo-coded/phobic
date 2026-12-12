@@ -9,7 +9,7 @@
 | 3 Agent and guard | **Done** including the enforced sandbox on Windows and Linux |
 | 4 Studio | **Done** for dense and expert models on Windows |
 | 5 Desktop | **Done**: new interface with sessions, diffs, undo, approvals, protection, studio, models |
-| 6 Breadth | Linux command line works; external engines can be connected |
+| 6 Breadth | Linux: the command line works end to end, with its own enforced sandbox; external engines can be connected |
 
 **Not done, honestly:**
 1. macOS: the code compiles in principle, but nothing has been tested, and there is no enforced sandbox there.

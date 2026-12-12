@@ -27,7 +27,7 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 | Area | What it does | How it was checked |
 |---|---|---|
 | Sessions | Grouped by project or time, searchable, pinned, archived, renamed; everything survives a restart; go back to any message, with or without the files | Unit tests; used in the running app |
-| Working | Live transcript, steering while it works, plan / ask first / work freely, file mentions, context meter, automatic condensing | Agent loop tests with a scripted model; real tasks |
+| Working | Live transcript, steering while it works, plan (then carry it out) / ask first / work freely, file mentions, context meter, automatic condensing | Tests of the whole core with a scripted model; every control tried in the real app |
 | Changes | Word-level diffs, approval with a preview, undo per file, per turn or for the session; your own later edits are never overwritten silently | Unit tests; undo tried in the app |
 | Checks | Syntax errors are reported to the model the moment it writes them; the project's tests run before it may finish | Fixes a broken project 5 of 5 times, median 17 s ([benchmarks](docs/benchmarks.md)) |
 | Refusal switch | Off, on or stronger per session; offers a retry when the model declines | Held-out test: refusals 99.7% → 0.9%, coding ability unchanged |
@@ -41,7 +41,7 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 - **Small models make mistakes.** On a 4 GB GPU the agent runs a 4B model. It fixes small, testable problems reliably. It can misread a request with several conditions, and tests don't catch what nobody tests.
 - **Sandbox, Windows:** name lookups and pings are answered by Windows itself for every account, so a little data could leave that way; the guard asks before commands that do either. Commands can read (not change) other projects you opened in the app.
 - **Encrypted traffic** is seen by site, not by content.
-- **macOS** has not been tested and has no enforced sandbox yet. The desktop app has only been built for Windows; on Linux, the command line was tested.
+- **macOS** has not been tested and has no enforced sandbox yet. The desktop app has only been built for Windows. On Linux (Ubuntu 24.04 in WSL) the command line was tested: all tests, the sandbox with extra escape attempts, and a real task on the processor alone.
 - **Studio on Linux and macOS:** its capture tool is only built for Windows so far.
 - **Refusals are counted by typical phrases,** not judged by another model.
 

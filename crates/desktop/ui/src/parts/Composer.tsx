@@ -22,7 +22,7 @@ function Approval(p: { r: C.ApprovalRequest }) {
   const title = () => {
     if (p.r.layer === "network") return `Let the command connect to ${p.r.host ?? p.r.target}?`;
     const t: Record<string, string> = { run_command: "Run this command?", write_file: `Write ${p.r.target}?`, edit_file: `Change ${p.r.target}?`, read_file: `Read ${p.r.target}?`, fetch_url: "Open this address?" };
-    return t[p.r.action] ?? `${verbOf(p.r.action)[1]} ${p.r.target}?`;
+    return t[p.r.action] ?? `${verbOf(p.r.action)[3]} ${p.r.target}?`;
   };
   const scope = () => {
     const s = p.r.scope;

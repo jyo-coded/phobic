@@ -301,3 +301,14 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Date:** 2026-12-12
 - **Status:** Accepted
 - **Why:** 0.6 GB of RAM instead of 2.7 GB, half a second more to load, the same speed.
+- **Also without a GPU,** if the model fits in free memory: the engine keeps its own copy arranged for the processor, so a mapped file is in RAM twice (4.9 GB instead of 3.1 GB for the 4B model). Larger models stay mapped.
+
+## D-024 · The app always ends, and starting it again always opens a window
+
+- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Why:** Three faults were found by closing the app in every state on an invisible desktop:
+  - `taskkill` also closes a hidden window that the window library needs to end the program, so the app stayed around, invisible.
+  - Closing while the model was loading took as long as loading.
+  - Starting the app again during that time reached the closing one, and nothing opened.
+- **Decision:** Closing saves first, doesn't wait for a loading engine (it can't outlive the app), ends the process itself if the normal way fails, and hands a new start over to a new process.

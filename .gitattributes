@@ -1,0 +1,6 @@
+# One style of line ending in the repository and on disk
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ico binary
+*.gguf binary

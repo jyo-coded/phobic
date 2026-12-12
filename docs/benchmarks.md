@@ -125,6 +125,10 @@ granite-3.1-1b-a400m-instruct Q4_K_M (32 experts per layer, 8 used), machine A, 
 
 The result is the same with the experts in RAM. These are selection prompts, not held-out ones.
 
+### 2026-12-12 · the same task on Linux without a GPU
+
+Ubuntu 24.04 in WSL, 7.5 GB of RAM, Qwen3-4B-Instruct-2507 Q4_K_M on the processor (Ryzen 7 7735HS): the project with failing tests was fixed in 173 s at 7 to 9 tokens/s, with the tests run inside the sandbox. One run. On the same laptop's GPU under Windows the same task takes 17 to 31 s.
+
 ### 2026-12-12 · resources of the desktop app
 
 | What | Before | Now | Setting |
@@ -135,6 +139,10 @@ The result is the same with the experts in RAM. These are selection prompts, not
 | Loading the model | 3.0 s | 3.5 s | from the disk cache |
 | Second start while a model is loaded elsewhere | a second engine | shared, 0 s | app and command line |
 | Sandbox overhead per command | — | about 0.3 s | Windows |
+
+| RAM of the engine without a GPU, 4B model | 4.9 GB | 3.1 GB | Linux, 8k context |
+| Closing the app while the model loads | 4.7 s | 0.9 s | |
+| Closing with a loaded model | 0.1 s | 0.1 s | |
 
 Most of the window's memory is the web view's graphics process. Switches that looked promising in single runs (146 to 196 MB for that process) made no reliable difference.
 

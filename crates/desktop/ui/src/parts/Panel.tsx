@@ -90,7 +90,7 @@ function Changes() {
 // -------------------------------------------------------------------- activity
 
 export function EventLine(p: { e: C.GuardEvent }) {
-  const what = () => (p.e.layer === "network" ? "Connection" : verbOf(p.e.action)[1]);
+  const what = () => (p.e.layer === "network" ? "Connection" : verbOf(p.e.action)[3]);
   const how = () => {
     const word = p.e.verdict === "allow" ? "Allowed" : p.e.verdict === "deny" ? "Refused" : "Waiting";
     const traffic = p.e.sent + p.e.received > 0 ? ` ${bytes(p.e.sent)} sent, ${bytes(p.e.received)} received.` : "";

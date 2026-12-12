@@ -287,13 +287,17 @@ impl Hub {
 
     /// Stops the engine and frees the GPU. Sessions stay open; the next message loads it again.
     pub async fn unload(&self) {
-        if let Some(l) = self.0.engine.lock().await.take() {
+        let mut slot = self.0.engine.lock().await;
+        if let Some(l) = slot.take() {
             l.engine.stop();
             for live in self.0.live.lock().await.values() {
                 if let Ok(mut a) = live.agent.try_lock() {
                     *a = None; // it holds the stopped engine; its conversation is saved
                 }
             }
+        }
+        // also after a failed start: nothing is loaded, and the next message tries again
+        if !matches!(self.engine_state(), EngineState::Off) {
             self.set_engine(EngineState::Off);
         }
     }

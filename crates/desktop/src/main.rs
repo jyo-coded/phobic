@@ -462,6 +462,32 @@ struct Usage {
     engine_mb: u64,
 }
 
+/// The RAM that would be free again if this process ended, as the Task Manager shows it. The plain figure counts what
+/// the web view's processes share once for each of them.
+fn own_memory(pid: u32) -> Option<u64> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2};
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            return None;
+        }
+        let mut c: PROCESS_MEMORY_COUNTERS_EX2 = std::mem::zeroed();
+        c.cb = std::mem::size_of_val(&c) as u32;
+        let size = c.cb;
+        let ok = K32GetProcessMemoryInfo(p, &mut c as *mut _ as *mut _, size) != 0;
+        CloseHandle(p);
+        (ok && c.PrivateWorkingSetSize > 0).then_some(c.PrivateWorkingSetSize as u64)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 #[tauri::command]
 async fn usage() -> Res<Usage> {
     tokio::task::spawn_blocking(|| {
@@ -482,11 +508,10 @@ async fn usage() -> Res<Usage> {
                 None => false,
             });
             if mine {
-                let mb = p.memory() / 1_048_576;
                 if p.name().to_string_lossy().starts_with("llama-server") {
-                    u.engine_mb += mb;
+                    u.engine_mb += p.memory() / 1_048_576; // with the parts of a model file that are mapped
                 } else {
-                    u.app_mb += mb;
+                    u.app_mb += own_memory(pid.as_u32()).unwrap_or(p.memory()) / 1_048_576;
                 }
             }
         }
