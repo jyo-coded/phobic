@@ -242,8 +242,9 @@ impl App {
                 self.reader = None;
                 self.mind.along = false;
             } else if room > 4 {
-                let (lines, col) = r.draw(room.min(18) - 1, self.settings.effects.replay, &look);
+                let (lines, col) = r.draw(room.min(18) - 2, self.settings.effects.replay, &look);
                 self.pen = col;
+                out.push(Line::new());
                 out.extend(lines);
                 out.push(Line::new());
                 return out;
@@ -313,7 +314,7 @@ impl App {
                     let left = if rate > 0.05 { (j.total - j.done.min(j.total)) as f64 / 1e6 / rate } else { 0.0 };
                     format!("  {:.0} of {:.0} MB, {rate:.1} MB/s, {:.0} min left", j.done as f64 / 1e6, j.total as f64 / 1e6, (left / 60.0).ceil())
                 }
-                _ => format!("  step {} of {}", j.done, j.total),
+                _ => format!("  part {} of {}", (j.done / 100 + 1).min(j.total / 100), j.total / 100),
             };
             out.push(Line::of(format!("{} ", j.title), look.strong()).add(j.stage.clone(), look.quiet()).add(format!("  {time}"), look.dim()).cut(w));
             let mut bar = Line::of("█".repeat(full), look.s(look.ember)).add("░".repeat(n - full), look.s(look.line));

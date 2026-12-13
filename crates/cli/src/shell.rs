@@ -35,8 +35,10 @@ impl Out {
     }
     pub fn print(&self, lines: &[Line]) {
         let mut t = String::new();
-        for l in lines {
-            style::write(&mut t, l, self.caps.depth, self.caps.unicode);
+        // in a file or a pipe a line is a line, however long it is
+        let wide = if io::stdout().is_terminal() { self.width() } else { usize::MAX };
+        for l in lines.iter().flat_map(|l| l.wrap_in(wide)) {
+            style::write(&mut t, &l, self.caps.depth, self.caps.unicode);
             t.push('\n');
         }
         let mut o = io::stdout().lock();

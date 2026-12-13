@@ -126,6 +126,17 @@ mod tests {
     }
 
     #[test]
+    fn the_manual_has_them_all() {
+        let manual = include_str!("../../../docs/cli.md");
+        for c in ALL {
+            assert!(manual.contains(&format!("`/{}", c.name)) && manual.contains(c.about), "docs/cli.md lacks /{}", c.name);
+        }
+        for e in crate::settings::ALL {
+            assert!(manual.contains(&format!("| `{}` |", e.key)) && manual.contains(e.about), "docs/cli.md lacks the setting {}", e.key);
+        }
+    }
+
+    #[test]
     fn found_by_name_by_other_names_and_by_mistake() {
         assert_eq!(find("/RESUME").unwrap().name, "sessions");
         assert_eq!(nearest("thme").unwrap().name, "theme");

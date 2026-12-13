@@ -372,3 +372,20 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Found on the way:**
   - Every change of a setting stopped the package and started it again, because the app compared objects instead of the switch itself.
   - A conversation could open a little above its end when the typeface or the message box changed at that moment. Only your own scrolling stops the following now.
+
+## D-031 · The command line is an interface of its own on the same core
+
+- **Date:** 2026-12-13
+- **Status:** Accepted
+- **What it shares:** everything that does something. `hub`, the settings file, history, guard, proxy, sandbox, Studio and engine are called directly; the 28 themes are read from the desktop package's own file at build time. Nothing of the core was rebuilt for it. Two tests hold it to the desktop app: every setting in `settings.rs` must have an entry in the command line's table, and every command and setting must be in the manual.
+- **The conversation belongs to the terminal.** Finished lines are printed once into the normal scrollback, so selecting, copying and searching work as everywhere. Only the lines at the bottom are drawn again, and of those only the ones that changed. A full-screen interface would have looked richer and taken all of that away.
+- **Our own drawing instead of a framework:** crossterm for keys and modes, `unicode-width` for widths, and one file (`screen.rs`) that writes. That keeps the program small and its output at zero while nothing happens.
+- **Safety in a terminal has its own rules:**
+  - All text passes one function that lets no control character through. Otherwise a file or an answer could repaint a question of the guard.
+  - A question ignores keys for its first 0.7 seconds, because Enter may have been meant for the prompt.
+  - What is cut off in a question is announced, and `Ctrl+O` shows all of it. Line breaks in a command are shown as such.
+  - Pasted text never sends itself.
+  - Without anybody to ask, the answer is no.
+- **It doesn't open just any folder.** A terminal often starts in the personal folder. Working there would hand all of it to the sandbox's account, so that folder, whole drives, system folders and the app's own folder are refused before anything is touched.
+- **`abl` says what it is:** directional ablation as in Heretic, done by our own Studio. The old profile is kept, and cancelling leaves nothing behind. For that the capture tool now ends with the build that started it (`studio.rs`), also in the desktop app.
+- **The name** is in one file, and the large letters are drawn from it.

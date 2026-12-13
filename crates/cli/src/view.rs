@@ -6,7 +6,7 @@ use agentcore::policy::Verdict;
 use agentcore::store::{Item, ItemBody, Level, Offer, ToolState};
 
 use crate::tui::md::Markdown;
-use crate::tui::style::{Line, Style};
+use crate::tui::style::{Ink, Line, Style};
 use crate::tui::themes::Look;
 
 /// Sign, what it does, what it did
@@ -200,8 +200,10 @@ pub fn diff(d: &Diff, most: usize, width: usize, look: &Look) -> Vec<Line> {
             let no = l.new.or(l.old).map(|n| n.to_string()).unwrap_or_default();
             let mut line = Line::of(format!("{no:>5} "), look.dim()).add(if l.tag == "-" { "− " } else if l.tag == "+" { "+ " } else { "  " }, look.s(colour).bold());
             for (changed, text) in &l.parts {
-                let s = look.s(if l.tag == " " || l.tag.is_empty() { look.soft } else { colour });
-                line = line.add(text.trim_end_matches(['\r', '\n']), if *changed { s.reverse() } else { s });
+                let s = look.s(match l.tag.as_str() { "+" | "-" if *changed => look.ink, "+" | "-" => colour, _ => look.soft });
+                let back = if l.tag == "+" { look.plus } else { look.minus };
+                let marked = if back == Ink::Plain { s.underline() } else { Style { bg: back, ..s } };
+                line = line.add(text.trim_end_matches(['\r', '\n']), if *changed { marked } else { s });
             }
             out.push(line.cut(width));
         }

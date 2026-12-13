@@ -462,6 +462,23 @@ fn in_a_script() {
 }
 
 #[test]
+fn a_personal_folder_is_not_opened() {
+    let lab = Lab::new(json!({}));
+    // this time the folder it is started in is the personal one
+    let me = lab.project.display().to_string();
+    let s = lab.start((110, 40), &[], &[("USERPROFILE", &me), ("HOME", &me)]);
+    s.until("what should it do?");
+    s.send("WRITE a file");
+    s.until("This is your whole personal folder");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lab.file("new.txt").is_none());
+    assert!(s.text().contains("› WRITE a file"), "what was typed is still there");
+    s.press(CTRL_C);
+    s.send("/sessions");
+    s.until("No sessions yet");
+}
+
+#[test]
 fn unknown_words_are_explained() {
     let lab = Lab::new(json!({}));
     let s = lab.start((110, 40), &[], &[]);

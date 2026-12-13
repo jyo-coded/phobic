@@ -493,6 +493,9 @@ impl App {
     pub fn with_project(&mut self, f: impl FnOnce(&mut App, Hub, Project) + Send + 'static) {
         self.with_hub(|a, hub| {
             if a.project.is_none() {
+                if let Err(e) = ops::fit_for_work(&a.dir) {
+                    return a.error(&e);
+                }
                 match hub.open_project(&a.dir) {
                     Ok(p) => a.project = Some(p),
                     Err(e) => return a.error(&e),
@@ -674,7 +677,8 @@ impl App {
             EngineState::Ready { model, seconds, context, placement, external, note, .. } => {
                 self.model = model.clone();
                 let how = if *external { "connected".into() } else if *seconds < 0.05 { format!("shared with the app that is open, {context} tokens") } else { format!("ready in {seconds:.1} s, {}, {context} tokens", report::place(*placement)) };
-                self.say(vec![Line::of("· ", look.dim()).add(format!("{model}: {how}"), look.dim())]);
+                self.say(Line::of("· ", look.dim()).add(format!("{model}: {how}"), look.dim()).wrap(self.width(), 2));
+                self.stepped = true;
                 if matches!(placement, agentcore::engine::Placement::Split | agentcore::engine::Placement::Cpu | agentcore::engine::Placement::Experts) && !external {
                     self.say(Line::of("  ", look.dim()).add(note.clone(), look.s(look.need)).wrap(self.width(), 2));
                 }
@@ -794,6 +798,9 @@ impl App {
                 if *tokens_per_s > 0.0 {
                     self.speed = *tokens_per_s;
                 }
+                if std::mem::take(&mut self.stepped) {
+                    self.say(vec![Line::new()]);
+                }
                 self.say(view::end(*ms, *steps, *tokens_read, *tokens_written, *tokens_per_s, *files, *stopped, w, &look));
             }
         }
@@ -839,7 +846,13 @@ impl App {
         if let Ok(mut lines) = self.screen.resized() {
             // only as many as fit, or they would be in your scrollback twice
             let room = self.screen.height.saturating_sub(self.live().0.len() + 1);
-            lines.drain(..lines.len().saturating_sub(room));
+            let wide = self.screen.room();
+            let (mut rows, mut from) = (0, lines.len());
+            while from > 0 && rows + lines[from - 1].wrap(wide, 0).len() <= room {
+                from -= 1;
+                rows += lines[from].wrap(wide, 0).len();
+            }
+            lines.drain(..from);
             lines.append(&mut self.above);
             self.above = lines;
         }
@@ -986,7 +999,7 @@ impl App {
         self.hint = 0;
         self.hints = act::hints(self, &text);
         self.asked_files += 1;
-        if let Some(part) = word.strip_prefix('@') {
+        if let Some(part) = word.strip_prefix('@').filter(|_| ops::fit_for_work(&self.dir).is_ok()) {
             let (n, part) = (self.asked_files, part.to_string());
             self.with_project(move |a, hub, p| {
                 a.go(async move { hub.find_files(p.id, &part).await }, move |a, r| {
@@ -1032,6 +1045,10 @@ impl App {
             self.input.set(&t);
             let l = view::notice(agentcore::store::Level::Warning, "No model is set up yet, so nobody can answer. /models shows what fits this computer and downloads one after you agree. Or connect an engine that is already running: /engine http://127.0.0.1:1234", None, self.width(), &self.look);
             return self.say(l);
+        }
+        if let Err(e) = ops::fit_for_work(&self.dir) {
+            self.input.set(&t); // your words are not lost
+            return self.error(&e);
         }
         let dir = self.dir.clone();
         let files: Vec<String> = t.split_whitespace().filter_map(|w| w.strip_prefix('@')).map(|w| w.trim_end_matches([',', '.', ';', ':', '?', '!', ')']).to_string()).filter(|f| !f.is_empty() && dir.join(f).is_file()).collect();

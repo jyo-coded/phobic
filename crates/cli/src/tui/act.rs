@@ -138,7 +138,7 @@ fn show(a: &mut App, mut l: Vec<Line>) {
     if l.last().is_some_and(|l| !l.0.is_empty()) {
         l.push(Line::new());
     }
-    a.say(l.into_iter().map(|l| l.cut(w)).collect());
+    a.say(l.iter().flat_map(|l| l.wrap_in(w)).collect());
 }
 fn note(a: &mut App, text: impl Into<String>) {
     let l = Line::of("· ", a.look.dim()).add(text, a.look.quiet());
@@ -232,7 +232,8 @@ pub fn sessions(a: &mut App, words: &str) {
     if !words.is_empty() {
         return search(a, words);
     }
-    a.with_project(|a, hub, p| {
+    // your sessions can be opened from anywhere, also from a folder that is no project
+    a.with_hub(|a, hub| {
         let get = || -> Result<(Vec<SessionMeta>, Vec<agentcore::store::Project>)> { Ok((hub.store().sessions()?.into_iter().filter(|s| s.turns > 0).collect(), hub.store().projects()?)) };
         let (list, projects) = match get() {
             Ok(x) => x,
@@ -242,7 +243,9 @@ pub fn sessions(a: &mut App, words: &str) {
             return a.toast("No sessions yet. Your first message starts one.");
         }
         let now = a.session.as_ref().map(|s| s.meta.id.clone());
-        let rows = session_rows(&list, &projects, p.id, now.as_deref());
+        let dir = a.dir.display().to_string();
+        let here = projects.iter().find(|p| p.path.eq_ignore_ascii_case(&dir)).map(|p| p.id).unwrap_or(-1);
+        let rows = session_rows(&list, &projects, here, now.as_deref());
         a.menu = Some(
             Menu::new("Sessions", rows, move |a, r, press| match press {
                 Press::Enter => {
@@ -689,6 +692,7 @@ pub fn cancel(a: &mut App) {
     if let Some(j) = a.job.take() {
         j.stop.abort();
         a.clear_taskbar();
+        a.toast = None;
         note(a, format!("Cancelled: {}", j.title));
         let now = a.now();
         a.mind.show(Mood::Stopped, now);

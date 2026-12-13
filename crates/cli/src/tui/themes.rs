@@ -35,6 +35,9 @@ pub struct Look {
     /// Behind what you wrote
     pub raised: Ink,
     pub line: Ink,
+    /// Behind the words a change adds and takes away
+    pub plus: Ink,
+    pub minus: Ink,
     pub code: [Ink; 6],
     /// What the terminal behind it looks like, as far as anyone knows
     pub back: Rgb,
@@ -112,17 +115,20 @@ impl Theme {
             readable(own.unwrap_or_else(|| hex(if light { paper } else { dark }).unwrap()), &on, 4.5, end)
         };
         let i = |c: Rgb| Ink::Rgb(c[0], c[1], c[2]);
+        let (ok, bad) = (meaning(95.0, 176.0, 145.0, "88c6a3", "20664a"), meaning(338.0, 372.0, 354.0, "e0637c", "a82644"));
         Look {
             ink: i(readable(fg, &on, 7.0, end)),
             soft: i(read(mix(fg, back, 0.3), 5.6)),
             faint: i(read(mix(fg, back, 0.55), 4.0)),
             accent: i(read(self.accent, 4.5)),
-            ok: i(meaning(95.0, 176.0, 145.0, "88c6a3", "20664a")),
+            ok: i(ok),
             need: i(meaning(37.0, 62.0, 46.0, "e3b130", "7d5a00")),
-            bad: i(meaning(338.0, 372.0, 354.0, "e0637c", "a82644")),
+            bad: i(bad),
             ember: i(meaning(13.0, 35.0, 22.0, "e8824f", "a3441f")),
             raised: i(raised),
             line: i(mix(back, fg, 0.24)),
+            plus: i(mix(back, ok, 0.26)),
+            minus: i(mix(back, bad, 0.26)),
             code: std::array::from_fn(|k| i(read(self.code[k], 4.5))),
             back,
             light,
@@ -134,7 +140,7 @@ impl Look {
     /// The colours your terminal has anyway.
     pub fn terminal(light: bool) -> Look {
         let a = Ink::Ansi;
-        Look { ink: Ink::Plain, soft: Ink::Plain, faint: a(8), accent: a(6), ok: a(2), need: a(3), bad: a(1), ember: a(if light { 1 } else { 9 }), raised: Ink::Plain, line: a(8), code: [a(5), a(2), a(3), a(4), a(6), a(8)], back: if light { [255, 255, 255] } else { [12, 12, 12] }, light }
+        Look { ink: Ink::Plain, soft: Ink::Plain, faint: a(8), accent: a(6), ok: a(2), need: a(3), bad: a(1), ember: a(if light { 1 } else { 9 }), raised: Ink::Plain, line: a(8), plus: Ink::Plain, minus: Ink::Plain, code: [a(5), a(2), a(3), a(4), a(6), a(8)], back: if light { [255, 255, 255] } else { [12, 12, 12] }, light }
     }
     pub fn s(&self, i: Ink) -> Style {
         Style::new(i)

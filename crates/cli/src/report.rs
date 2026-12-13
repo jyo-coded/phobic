@@ -45,7 +45,7 @@ pub fn help(slash: bool, look: &Look) -> Vec<Line> {
             out.push(head(group, look));
         }
         let name = format!("{}{}", if slash { "/".into() } else { format!("{} ", brand::COMMAND) }, c.name);
-        out.push(Line::of(format!("  {name:<16}"), look.text()).add(format!("{:<32} ", c.args), look.dim()).add(c.about, look.quiet()));
+        out.push(Line::of(format!("  {name:<16}"), look.text()).add(format!("{:<29} ", c.args), look.dim()).add(c.about, look.quiet()));
     }
     out.push(Line::new());
     if slash {

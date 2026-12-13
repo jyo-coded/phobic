@@ -2,7 +2,7 @@
 
 Written by `scripts/licences.py`; run it again after changing dependencies. The [register](licensing.md) explains the policy and lists programs, models and data.
 
-506 Rust libraries and 8 web libraries. Licences by count: MIT OR Apache-2.0 (238), MIT (125), Apache-2.0 OR MIT (52), Unlicense OR MIT (19), Zlib OR Apache-2.0 OR MIT (18), Unicode-3.0 (18), MPL-2.0 (5), Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (5).
+514 Rust libraries and 8 web libraries. Licences by count: MIT OR Apache-2.0 (242), MIT (128), Apache-2.0 OR MIT (53), Unlicense OR MIT (19), Zlib OR Apache-2.0 OR MIT (18), Unicode-3.0 (18), MPL-2.0 (5), Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (5).
 
 Every one allows closed-source, commercial use. Before the first sale, the licence texts themselves have to ship with the app (the notice obligation of MIT, BSD and Apache-2.0).
 
@@ -61,6 +61,7 @@ Every one allows closed-source, commercial use. Before the first sale, the licen
 | combine | 4.6.10 | MIT |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT |
+| convert_case | 0.10.0 | MIT |
 | cookie | 0.18.4 | MIT OR Apache-2.0 |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
@@ -73,6 +74,8 @@ Every one allows closed-source, commercial use. Before the first sale, the licen
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 |
+| crossterm | 0.29.0 | MIT |
+| crossterm_winapi | 0.9.1 | MIT |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 |
 | cssparser | 0.38.0 | MPL-2.0 |
@@ -94,6 +97,7 @@ Every one allows closed-source, commercial use. Before the first sale, the licen
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 |
 | dlopen2 | 0.8.2 | MIT |
 | dlopen2_derive | 0.4.3 | MIT |
+| document-features | 0.2.12 | MIT OR Apache-2.0 |
 | dom_query | 0.30.0 | MIT |
 | dpi | 0.1.2 | Apache-2.0 AND MIT |
 | dtoa | 1.0.11 | MIT OR Apache-2.0 |
@@ -218,6 +222,7 @@ Every one allows closed-source, commercial use. Before the first sale, the licen
 | link-section | 0.19.4 | Apache-2.0 OR MIT |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | litemap | 0.8.3 | Unicode-3.0 |
+| litrs | 1.1.0 | MIT OR Apache-2.0 |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 |
 | log | 0.4.35 | MIT OR Apache-2.0 |
 | lru-slab | 0.1.3 | MIT OR Apache-2.0 OR Zlib |
@@ -338,6 +343,8 @@ Every one allows closed-source, commercial use. Before the first sale, the licen
 | servo_arc | 0.5.0 | MIT OR Apache-2.0 |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 |
+| signal-hook | 0.3.18 | Apache-2.0/MIT |
+| signal-hook-mio | 0.2.5 | MIT OR Apache-2.0 |
 | signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 |
 | simd-adler32 | 0.3.10 | MIT |
 | similar | 3.2.1 | Apache-2.0 |
@@ -419,6 +426,7 @@ Every one allows closed-source, commercial use. Before the first sale, the licen
 | uds_windows | 1.2.1 | MIT |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 |
+| unicode-width | 0.2.3 | MIT OR Apache-2.0 |
 | untrusted | 0.9.0 | ISC |
 | url | 2.5.9 | MIT OR Apache-2.0 |
 | urlpattern | 0.6.0 | MIT |

@@ -11,6 +11,7 @@
 | 5 Desktop | **Done**: new interface with sessions, diffs, undo, approvals, protection, studio, models |
 | 5b Look | **Done**: the optional eye and terminal look; the interface needs a third of the processor time it did while an answer is written |
 | 5c Second look | **Done**: hunter's eye you can move and resize, 28 themes, line to the pointer, readout, reading again, characters in the message box; pages made of cards, own hover texts, sidebar you can resize |
+| 5d Command line | **Done**: an interactive interface in the terminal with all settings and features that apply, the eye, themes, `abl`; see [cli.md](cli.md) |
 | 6 Breadth | Linux: the command line works end to end, with its own enforced sandbox; external engines can be connected |
 
 **Not done, honestly:**

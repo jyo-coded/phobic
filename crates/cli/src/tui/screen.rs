@@ -86,8 +86,11 @@ impl Screen {
         self.out.push_str(BEGIN);
         self.up(self.at.0);
         for l in above {
-            self.put(&l.clone().cut(room));
-            self.out.push_str("\r\n");
+            // made for a wider window: nothing is cut away, it goes on in the next line
+            for part in l.wrap(room, 0) {
+                self.put(&part);
+                self.out.push_str("\r\n");
+            }
             self.recent.push_back(l.clone());
         }
         let extra = self.recent.len().saturating_sub(300);

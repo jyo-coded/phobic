@@ -17,7 +17,7 @@ On this machine a ready-to-run copy is in `dist\`. It keeps all its data in `dis
 |---|---|
 | Desktop app | `dist\agent-desktop.exe`, or the desktop shortcut **Local Coding Agent** |
 | Demo | `.\scripts\demo.ps1 -Run` opens a fresh copy of a small broken project and gives the agent the task |
-| Command line | `dist\agent.exe` in any project folder; `agent help` lists the commands. It shares sessions and the loaded model with the app |
+| Command line | `dist\agent.exe` in any project folder. An interactive interface with the same features, settings, sessions and loaded model as the app: [docs/cli.md](docs/cli.md). `scripts\install-cli.ps1` makes `agent` and `abl` work in every terminal |
 | Start fresh | Delete `dist\home\settings.json` to walk through the first-start setup again |
 
 Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes and activity, `Ctrl+B` sidebar, `@` mention a file, `/` commands, `Esc` stop. Drag the edge of the sidebar to make it wider; double-click it for the usual width.

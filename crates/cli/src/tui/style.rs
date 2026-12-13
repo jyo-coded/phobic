@@ -145,6 +145,11 @@ impl Line {
         let gap = width.saturating_sub(l.width() + right.width());
         l.add(" ".repeat(gap), style).join(right)
     }
+    /// Breaks at spaces and goes on below where the line began.
+    pub fn wrap_in(&self, width: usize) -> Vec<Line> {
+        let text = self.text();
+        self.wrap(width, (text.len() - text.trim_start().len()).min(width / 3))
+    }
     /// Breaks at spaces. Lines after the first start with `hang` spaces.
     pub fn wrap(&self, width: usize, hang: usize) -> Vec<Line> {
         let width = width.max(hang + 4);

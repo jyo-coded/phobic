@@ -32,7 +32,9 @@ impl Term {
         let session = match session {
             Some(id) => hub.view(id).await?,
             None => {
-                let project = hub.open_project(&std::env::current_dir()?)?;
+                let dir = agentcore::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?);
+                crate::ops::fit_for_work(&dir)?;
+                let project = hub.open_project(&dir)?;
                 hub.create_session(project.id).await?
             }
         };
