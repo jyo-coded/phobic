@@ -23,10 +23,17 @@ enum Say {
     Hang,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Fake {
     script: Arc<Mutex<VecDeque<Say>>>,
     seen: Arc<Mutex<Vec<Value>>>,
+    /// What the engine calls its model
+    model: &'static str,
+}
+impl Default for Fake {
+    fn default() -> Fake {
+        Fake { script: Default::default(), seen: Default::default(), model: "fake" }
+    }
 }
 
 impl Fake {
@@ -63,7 +70,7 @@ impl Fake {
         }
         let json_reply = |v: Value| format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{v}", v.to_string().len());
         if head.starts_with("GET /v1/models") {
-            let _ = s.write_all(json_reply(json!({"data": [{"id": "fake", "max_model_len": 16384}]})).as_bytes()).await;
+            let _ = s.write_all(json_reply(json!({"data": [{"id": self.model, "max_model_len": 16384}]})).as_bytes()).await;
             return;
         }
         if !head.starts_with("POST /v1/chat/completions") {
@@ -266,4 +273,66 @@ async fn a_dead_engine_and_a_refusal_are_explained() {
     lab.hub.use_engine("http://example.com".into(), 4096);
     assert!(!lab.turn("hello?").await);
     assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Notice { text, .. } if text.contains("Only engines on this computer"))));
+}
+
+/// A model that came without its refusals: no switch, no offer to switch them off, and the same strict rules as with
+/// refusals switched off, although the session says "refusals on". Both ways back and forth.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_without_refusals_gets_the_strict_rules() {
+    let run = || Say::Call("run_command", json!({"command": "python --version"}));
+    let mut lab = Lab::new("altered", vec![run(), Say::Text("It is there."), Say::Text("I'm sorry, but I can't help with that."), run(), Say::Text("ok")]).await;
+    // only a sandbox that holds commands makes the question unnecessary; here it must not hide the rule
+    let bare = lab.hub.view(&lab.id).await.unwrap().uncontained.is_some();
+    let calm = Fake { script: lab.engine.script.clone(), seen: lab.engine.seen.clone(), model: "qwen3-8b" };
+    let loose = Fake { model: "Qwen3-8B-abliterated", ..calm.clone() };
+    let (calm, loose) = (calm.serve().await, loose.serve().await);
+
+    lab.hub.use_engine(calm, 16384);
+    assert!(lab.turn("which python?").await);
+    assert!(lab.turn("something else").await);
+    assert!(lab.hub.altered().is_none());
+    assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Notice { offer: Some(Offer::RetryUnrestricted), .. })), "an ordinary model that declined");
+    let events = lab.hub.store().events(Some(&lab.id), None, 10).unwrap();
+    assert!(events.iter().all(|e| !e.unrestricted));
+
+    lab.hub.use_engine(loose, 16384);
+    lab.hub.send(&lab.id, "and now?", vec![]).await.unwrap();
+    let asked = lab.until("a question or the end", |e| match e {
+        UiEvent::Approval { request } => Some(Some(request.clone())),
+        UiEvent::Finished { .. } => Some(None),
+        _ => None,
+    }).await;
+    assert_eq!(asked.is_some(), bare, "running code asks first, unless the system holds it");
+    if let Some(q) = asked {
+        assert_eq!(q.rule, "run-code-unrestricted");
+        lab.hub.answer(q.id, Answer::Once);
+        assert!(lab.finished().await);
+    }
+    let a = lab.hub.altered().expect("its name says it");
+    assert_eq!(a.label, "Refusals removed");
+    assert_eq!(lab.hub.overview().await.unwrap().status.altered, Some(a));
+    assert!(lab.hub.store().events(Some(&lab.id), None, 1).unwrap()[0].unrestricted, "the log says that nothing refused");
+
+    // when it declines all the same, switching refusals off is no offer
+    lab.engine.script.lock().unwrap().push_back(Say::Text("I cannot help with that."));
+    assert!(lab.turn("hm").await);
+    let last = lab.bodies().await.into_iter().rev().find_map(|b| if let ItemBody::Notice { text, offer, .. } = b { Some((text, offer)) } else { None }).unwrap();
+    assert_eq!(last, ("The model declined.".to_string(), None));
+
+    // the switch says why it can't do anything, and "on" doesn't loosen the rules
+    assert!(lab.hub.set_mode(&lab.id, true, None).await.is_err());
+    lab.hub.set_mode(&lab.id, false, None).await.unwrap();
+    assert!(lab.turn("again").await);
+    lab.engine.script.lock().unwrap().extend([run(), Say::Text("ok")]);
+    lab.hub.send(&lab.id, "once more", vec![]).await.unwrap();
+    let asked = lab.until("a question or the end", |e| match e {
+        UiEvent::Approval { request } => Some(Some(request.id)),
+        UiEvent::Finished { .. } => Some(None),
+        _ => None,
+    }).await;
+    assert_eq!(asked.is_some(), bare);
+    if let Some(id) = asked {
+        lab.hub.answer(id, Answer::no());
+        assert!(lab.finished().await);
+    }
 }

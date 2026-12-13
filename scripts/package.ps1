@@ -19,7 +19,7 @@ function Run($what, [scriptblock]$do) { & $do; if ($LASTEXITCODE -ne 0) { throw 
 # built by spikes\toggle\capture\build.py against the engine; the first copy of this repository has it
 $main = (git -C $root worktree list --porcelain | Select-String '^worktree (.+)$' | Select-Object -First 1).Matches.Groups[1].Value
 $capture = "$root\.dev\build\capture.exe", "$main\.dev\build\capture.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $capture) { throw 'capture.exe is missing: run spikes\toggle\capture\build.py first. Without it nobody could build a refusal profile.' }
+if (-not $capture) { throw 'capture.exe is missing: run spikes\toggle\capture\build.py first. Without it nobody could build an abliteration file.' }
 
 $version = [regex]::Match((Get-Content "$root\Cargo.toml" -Raw), '(?m)^version = "(.+?)"').Groups[1].Value
 $window = (Get-Content "$root\crates\desktop\tauri.conf.json" -Raw | ConvertFrom-Json).version

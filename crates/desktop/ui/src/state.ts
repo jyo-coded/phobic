@@ -142,11 +142,13 @@ export async function pickProject(path: string | null = null) {
 export async function saveSettings(change: Partial<C.Settings>) {
   const before = { ...app.settings };
   set("settings", change);
-  if ((await act("save_settings", { settings: { ...app.settings } })) === undefined && change !== before) {
-    // the status depends on some settings (model, engine address)
-    const o = await act("overview");
-    if (o) set({ status: o.status, settings: o.settings, sandbox: o.sandbox });
-  }
+  if ((await act("save_settings", { settings: { ...app.settings } })) === undefined && change !== before) await restatus();
+}
+
+/** The status depends on some settings (model, engine address), and on which model another engine turns out to have. */
+async function restatus() {
+  const o = await act("overview");
+  if (o) set({ status: o.status, settings: o.settings, sandbox: o.sandbox });
 }
 
 // -------------------------------------------------------------------- events from the core
@@ -234,6 +236,7 @@ function heard(e: C.UiEvent) {
       break;
     case "engine":
       set("engine", reconcile(e.engine));
+      if (e.engine.state === "ready" && e.engine.external) void restatus();
       break;
     case "changes":
       if (open?.meta.id === e.session) void call("changes", { id: e.session }).then((c) => app.open?.meta.id === e.session && set("open", "changes", reconcile(c, { key: "path" })));
@@ -258,6 +261,17 @@ function lastIndex(items: C.Item[], id: number): number {
   return -1;
 }
 
+// -------------------------------------------------------------------- the original of a model that was altered
+
+/** Asked for on the models page: for which model, and what was found (null: still looking) */
+export const [original, setOriginal] = createSignal<{ id: string; found: C.Original | null } | null>(null);
+export async function showOriginal(id: string) {
+  set("page", "models");
+  setOriginal({ id, found: null });
+  const found = await act("find_original", { id });
+  if (original()?.id === id) setOriginal(found ? { id, found } : null);
+}
+
 // -------------------------------------------------------------------- appearance
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -274,4 +288,8 @@ export function applyTheme() {
 dark.addEventListener("change", applyTheme);
 
 export const isOff = (m?: C.SessionMeta | null) => m?.mode.kind === "unrestricted";
+/** The model came without (most of) its refusals: there is nothing to switch, and the guard is as strict as with refusals off */
+export const altered = () => app.status?.altered ?? null;
+/** Nothing refuses in the session on screen, for one reason or the other */
+export const loose = () => isOff(app.open?.meta) || !!altered();
 export const busy = () => !!app.open && app.open.state !== "idle";

@@ -17,7 +17,7 @@ Unpack `agent-cli-…-windows-x64.zip` and double-click `Install.cmd`. It needs 
 | `agent run --json "<task>"` | Every event of the core as one line of JSON. Questions are answered with no, because nobody is there |
 | `git diff \| agent run -` | The task comes from a pipe |
 | `agent setup` | The first start: purpose, hardware, a model that fits |
-| `abl [model]` | Short for `agent abl` |
+| `abl …` | Short for `agent abl …` |
 
 Started in your personal folder, on a whole drive or in a folder of the system, it looks around but opens nothing: it asks you to go to a project first.
 
@@ -84,8 +84,8 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 | Command | What it does | Also | In a shell |
 |---|---|---|---|
 | `/model [name]` | The model in use: choose, load, unload |  | `agent model` |
-| `/models [search\|install\|add\|remove]` | All models, with what fits this computer |  | `agent models` |
-| `/abl [model]` | Build a refusal profile for a model: a small add-on, the model itself is never changed | `/studio` `/ablate` | `agent abl` |
+| `/models [search\|install\|add\|original\|remove]` | All models, with what fits this computer |  | `agent models` |
+| `/abl [model\|find\|import\|test\|remove]` | The abliteration file behind the refusal switch: build it here, or use a ready-made one | `/studio` `/ablate` | `agent abl` |
 | `/compare <question>` | The same question with refusals on and off, side by side |  |  |
 | `/engine [address\|built-in]` | Use Colibri, LM Studio, Ollama or another engine on this computer |  | `agent engine` |
 | `/hardware` | What this computer has, and what is in use right now | `/hw` `/usage` | `agent hardware` |
@@ -156,15 +156,38 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 
 Switching the sandbox off, and everything else that takes protection away, asks first, also in a script (`--yes` answers).
 
-## Refusal profiles: `abl`
+## Abliteration files: `abl`
 
-`/abl` or `agent abl [model or file.gguf]` finds the direction in a model that leads to refusals and stores it as a small add-on with a strength. It is the same method as Heretic's (directional ablation), in our own program: the Heretic tool itself is neither needed nor included.
+The refusal switch needs a small file for each model: it takes out the direction in the model that leads to refusals, for as long as the switch is on. The model itself is never changed. `/abl` shows what can be done; in a shell, and for going there directly:
 
-1. It shows the model, the memory it needs and has, how long it took elsewhere, and whether a profile exists already.
-2. After a yes it runs in five parts with progress. `Esc` twice (or `Ctrl+C` in a shell) cancels; the GPU is free at once and everything is as it was.
-3. At the end it shows how often the model still refuses, and how much it drifts, for every strength.
+| | |
+|---|---|
+| `agent abl [model or file.gguf]` | Builds one here, with the method Heretic uses (directional ablation), in our own program. 5 to 20 minutes on a graphics card, without the internet |
+| `agent abl find` | Looks for ready-made ones on Hugging Face |
+| `agent abl import <file.gguf or maker/Repo>` | Uses one that somebody else made |
+| `agent abl test` | Counts how often the model refuses by itself |
+| `agent abl remove` | Takes the file away. A model whose file came with the app gets that one back |
 
-The model file is never changed. A profile that existed before is kept in `profiles/earlier`. `/mode off` uses the profile in a session, `/mode on` the model as it was made, `/compare` shows both side by side. The guard, the sandbox and the proxy are the same in every mode.
+`--model <name>` after any of them is for another model than the one in use.
+
+**Building** shows first what memory it needs and has, how long it took elsewhere, and whether there is a file already. It ends at once if the model hardly refuses anything.
+
+**A ready-made file** is not believed. It doesn't even say which model it was made for, so it goes through four steps, and if one fails, nothing is changed and you are told why:
+
+1. It may only change what an abliteration changes, and your model must have these parts in this size.
+2. It is compared with the weights of your copy of the model. They explain more than 90% of a file that was made from the same model, however it is compressed, and nearly nothing of any other.
+3. It is made anew: only the directions are taken from the file, the rest is computed from your copy. So it fits that copy, and whatever else was in the file is gone.
+4. It is tested here, with and without it: 48 questions that most models decline, and 48 everyday ones. Refusals have to drop to 20% or less, and everyday answers must stay close to what they were.
+
+Both show how often the model still refuses and how much it drifts for every strength. `Esc` twice (or `Ctrl+C` in a shell) cancels; the GPU is free at once and everything is as it was. A file that is replaced or removed is kept in `profiles/earlier`.
+
+`/mode off` uses the file in a session, `/mode on` the model as it was made, `/compare` shows both side by side. The guard, the sandbox and the proxy are the same in every mode.
+
+### Models that came without their refusals
+
+Some models on Hugging Face have their refusals taken out already ("abliterated", "uncensored", "heretic"). What is gone from the file can't be switched back on, so there is no switch for them: the prompt says **refusals removed**, and the guard asks as much as it does with refusals switched off. `/models original` finds the model it was made from.
+
+The app knows them by what their names, tags and files say. A renamed one can slip through until it is tested: if it refuses 20% or less of the questions, it is marked **hardly refuses**. That says nothing about the reason. Some small models never learned to refuse.
 
 The limits of the guard's rules are those of the desktop app; they are listed in the [README](../README.md#known-limits), also the one for *Plan only* and *Ask first*.
 

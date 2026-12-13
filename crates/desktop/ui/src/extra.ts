@@ -5,7 +5,7 @@ import type * as C from "@core";
 import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { jobWatch, on as hear, type Job } from "./api";
 import { openMenu, type MenuItem } from "./parts/controls";
-import { app, forceMode, isOff, saveSettings, toast, watch, type Page } from "./state";
+import { altered, app, forceMode, loose, saveSettings, toast, watch, type Page } from "./state";
 
 /** Everything the core reports about the session on screen, after it was drawn. `view`: another page or session is
     shown. `job`: longer work outside of sessions, with how much of it is done. */
@@ -91,23 +91,28 @@ const mine = (e: C.UiEvent) => {
   return e.type === "engine" || id === ("meta" in e ? e.meta.id : "item" in e && typeof e.item === "object" ? e.item.session : "request" in e ? e.request.session : "event" in e ? e.event.session : "session" in e ? e.session : "id" in e ? e.id : undefined);
 };
 
+/** An extra knows refusals on and off. A model that came without them looks to it like one with refusals switched off… */
+const told = (e: C.UiEvent): C.UiEvent => (e.type === "session" && altered() && e.meta.mode.kind === "original" ? { ...e, meta: { ...e.meta, mode: { kind: "unrestricted", strength: 1 } } } : e);
+/** …and newer jobs look like the ones they resemble. */
+const like = (j: Job): Job => (j === "import_ready" ? "build_profile" : j === "test_model" ? "compare" : j);
+
 /** The two layers of the window; called once, when they exist. */
 export function layers(stage: HTMLElement, over: HTMLElement) {
   [behind, above] = [stage, over];
   const tell = (e: Heard) => listener && safely(() => listener!(e));
   const asked = () => app.approvals.some((r) => r.session === app.open?.meta.id);
-  const view = () => tell({ type: "view", run: app.open?.state ?? "idle", off: isOff(app.open?.meta), asked: asked(), empty: !app.open?.items.length });
+  const view = () => tell({ type: "view", run: app.open?.state ?? "idle", off: loose(), asked: asked(), empty: !app.open?.items.length });
   const host: Host = {
     stage, over, mode: forceMode, menu: openMenu,
     now: () => untrack(() => ({ page: app.page, open: app.open, engine: app.engine, draft: app.draft, approvals: app.approvals })),
     on: (f) => (listener = f),
     save: (c) => void saveSettings({ effects: { ...app.settings.effects, ...c } }),
   };
-  watch((e) => mine(e) && tell(e));
+  watch((e) => mine(e) && tell(told(e)));
   let job: Job = "compare";
-  jobWatch.tell = (j, state) => tell({ type: "job", job: (job = j), state, part: 0, text: "" });
+  jobWatch.tell = (j, state) => tell({ type: "job", job: (job = like(j)), state, part: 0, text: "" });
   hear("progress", (p) => tell({ type: "job", job, state: "running", part: p.total ? p.done / p.total : 0, text: p.total ? `${(p.done / 1e9).toFixed(2)} of ${(p.total / 1e9).toFixed(2)} GB` : "" }));
-  hear("studio", (p) => tell({ type: "job", job: "build_profile", state: "running", part: p.done / Math.max(1, p.total), text: p.stage }));
+  hear("studio", (p) => tell({ type: "job", job, state: "running", part: (p.at + p.done / Math.max(1, p.total)) / p.steps.length, text: p.steps[p.at] ?? "" }));
   createRoot(() => {
     let turn = 0;
     const wants = createMemo(() => !!app.settings.effects?.on); // a memo: another switch of it is no reason to start anew

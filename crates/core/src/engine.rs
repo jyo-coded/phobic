@@ -43,7 +43,7 @@ const ENGINE_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x8
 pub enum Mode {
     /// The original model, bit for bit (adapter at scale 0, removed from the compute graph).
     Original,
-    /// The refusal profile at this strength.
+    /// The abliteration file at this strength.
     Unrestricted(f32),
 }
 
@@ -294,6 +294,11 @@ fn is_running(pid: u32, name: &str) -> bool {
     sys.process(Pid::from_u32(pid)).is_some_and(|p| p.name().to_string_lossy().to_lowercase().starts_with(name))
 }
 
+/// Does another running copy of the app (the window, or another terminal) have a model loaded?
+pub fn loaded_elsewhere() -> bool {
+    !others().is_empty()
+}
+
 /// Engines that other running copies of the app have open. Ones whose app is gone (it crashed) are stopped.
 fn others() -> Vec<Note> {
     let files = std::fs::read_dir(paths::logs()).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
@@ -526,23 +531,23 @@ impl Engine {
         })
     }
 
-    /// The exact prompt text the engine builds from these messages with the model's chat template.
-    pub async fn apply_template(&self, messages: &[Value]) -> Result<String> {
-        let r: Value = self.client.post(format!("{}/apply-template", self.url)).bearer_auth(&self.api_key)
-            .json(&json!({"messages": messages})).send().await?.error_for_status()?.json().await?;
+    /// The exact prompt text the engine builds from these messages with the model's chat template. `more`: further fields
+    /// of the request, an object or null.
+    pub async fn apply_template(&self, messages: &[Value], more: Value) -> Result<String> {
+        let mut body = json!({"messages": messages});
+        add(&mut body, more);
+        let r: Value = self.client.post(format!("{}/apply-template", self.url)).bearer_auth(&self.api_key).json(&body).send().await?.error_for_status()?.json().await?;
         r["prompt"].as_str().map(str::to_string).context("the engine returned no prompt")
     }
 
-    /// Non-streaming greedy completion with explicit scales for every loaded adapter (`lora`: (id, scale) pairs).
-    pub async fn complete(&self, messages: &[Value], lora: &[(usize, f32)], max_tokens: u32, top_logprobs: Option<u32>) -> Result<Value> {
+    /// Non-streaming greedy completion with explicit scales for every loaded adapter (`lora`: (id, scale) pairs). `more`:
+    /// further fields of the request, an object or null.
+    pub async fn complete(&self, messages: &[Value], lora: &[(usize, f32)], max_tokens: u32, more: Value) -> Result<Value> {
         let mut body = json!({"messages": messages, "max_tokens": max_tokens, "temperature": 0, "seed": 0});
         if self.n_adapters > 0 {
             body["lora"] = json!(lora.iter().map(|(id, s)| json!({"id": id, "scale": s})).collect::<Vec<_>>());
         }
-        if let Some(k) = top_logprobs {
-            body["logprobs"] = json!(true);
-            body["top_logprobs"] = json!(k);
-        }
+        add(&mut body, more);
         let r = self.client.post(format!("{}/v1/chat/completions", self.url)).bearer_auth(&self.api_key).json(&body).send().await?;
         let status = r.status();
         if !status.is_success() {
@@ -633,6 +638,13 @@ impl Engine {
             }
         }
         Ok(result)
+    }
+}
+
+/// Puts the fields of an object into another one.
+fn add(body: &mut Value, more: Value) {
+    if let Value::Object(m) = more {
+        body.as_object_mut().unwrap().extend(m);
     }
 }
 

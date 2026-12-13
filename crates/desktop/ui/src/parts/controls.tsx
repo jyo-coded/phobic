@@ -73,7 +73,7 @@ export function Menu(p: { at: HTMLElement | { x: number; y: number }; items: Men
       <div class="menu" ref={el} role="menu">
         <For each={p.items}>
           {(i) =>
-            i === "line" ? <hr /> : "title" in i ? <div class="label">{i.title}</div> : (
+            i === "line" ? <hr /> : "title" in i ? <div class="label" classList={{ say: i.title.length > 60 }}>{i.title}</div> : (
               <button role="menuitem" classList={{ bad: i.bad }} disabled={i.disabled} data-on={i.on || undefined} onClick={() => { p.onClose(); i.run(); }}>
                 <Show when={i.icon}><Icon name={i.icon!} small /></Show>
                 <span>{i.label}<Show when={i.more}><span class="more">{i.more}</span></Show></span>

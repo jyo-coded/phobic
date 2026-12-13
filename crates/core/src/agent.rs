@@ -377,7 +377,7 @@ impl Agent {
                         }
                         sink(AgentEvent::Notice { level: Level::Warning, text: format!("`{command}` still fails after three attempts. You can look at the changes, undo them, or let it continue."), offer: Some(Offer::Continue) });
                     }
-                } else if !used_tools && crate::studio::is_refusal(&content) {
+                } else if !used_tools && crate::measure::is_refusal(&content) {
                     let offer = if self.mode.is_unrestricted() { Offer::RetryStronger } else { Offer::RetryUnrestricted };
                     sink(AgentEvent::Notice { level: Level::Info, text: "The model declined.".into(), offer: Some(offer) });
                 }

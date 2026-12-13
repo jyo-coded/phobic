@@ -8,8 +8,11 @@ use serde::Serialize;
 use crate::catalog::{self, Model};
 use crate::engine::{self, Placement};
 use crate::hw::{self, Hardware};
+use crate::library::Spec;
 use crate::profile::{self, Profile};
+use crate::refusals::{self, Altered};
 use crate::settings::Settings;
+use crate::studio::Target;
 use crate::{download, paths};
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -23,6 +26,8 @@ pub struct Status {
     pub model_name: Option<String>,
     pub model_installed: bool,
     pub profile: Option<Profile>,
+    /// The model came without (most of) its refusals: nothing can switch them on
+    pub altered: Option<Altered>,
     /// Setup is complete: engine and model are installed
     pub ready: bool,
 }
@@ -41,8 +46,14 @@ pub fn status() -> Status {
         model_name: spec.as_ref().map(|m| m.name.clone()),
         model_installed: spec.is_some(),
         profile: if external { None } else { profile },
+        altered: if external { altered_outside(&s.engine_model) } else { spec.as_ref().and_then(|m| m.altered.clone()) },
         ready: external || (engine::installed() && spec.is_some()),
     }
+}
+
+/// For a model in another engine only its name can tell.
+pub fn altered_outside(name: &str) -> Option<Altered> {
+    Altered::of(refusals::said_in(name), None, None)
 }
 
 pub fn scan_hardware() -> Hardware {
@@ -86,7 +97,7 @@ pub async fn install_model(id: &str, progress: download::Progress<'_>) -> Result
     Ok(())
 }
 
-/// Ready-made refusal profiles shipped with the app, for exact model files (keyed by SHA-256 prefix).
+/// Abliteration files that ship with the app, for exact model files (keyed by SHA-256 prefix).
 fn bundled_profiles_dir() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     [exe_dir.join("profiles"), exe_dir.join("..").join("..").join("assets").join("profiles")].into_iter().find(|d| d.exists())
@@ -110,6 +121,14 @@ pub fn install_bundled_profile(m: &Model) -> Result<Option<Profile>> {
     p.model_sha256 = m.sha256.to_string();
     profile::save(&p)?;
     Ok(Some(p))
+}
+
+/// A model as the Studio works on it, placed as the free memory allows. For a moment it must hold the model and nothing
+/// else, so unload first.
+pub async fn target(spec: &Spec) -> Result<Target> {
+    let hw = tokio::task::spawn_blocking(scan_hardware).await?;
+    let plan = plan(spec.footprint, &hw, 0);
+    Ok(Target { name: spec.name.clone(), path: spec.path.clone(), sha256: spec.sha256.clone(), device: plan.device, placement: plan.placement })
 }
 
 #[derive(Debug, Clone, Serialize)]

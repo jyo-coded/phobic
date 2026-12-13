@@ -8,7 +8,7 @@ import { Panel } from "./parts/Panel";
 import { sessionMenu, Sidebar, SideGrip, toggleSide } from "./parts/Sidebar";
 import { Transcript } from "./parts/Transcript";
 import { extra, layers } from "./extra";
-import { act, app, busy, fill, isOff, newSession, openLook, openSession, palette, pickProject, saveSettings, set, setPalette, type Page } from "./state";
+import { act, altered, app, busy, fill, isOff, newSession, openLook, openSession, palette, pickProject, saveSettings, set, setPalette, type Page } from "./state";
 
 // Pages are loaded when they are first opened. There is no Suspense in this app on purpose: whenever any part inside it
 // loads something (the colours of a code block, a diff), it takes everything off the page and puts it back, and the
@@ -103,7 +103,7 @@ function Hello() {
     <div class="scroll">
       <div class="column hello">
         <h1>{v().project.name}</h1>
-        <p>{isOff(v().meta) ? "Refusals are off for this session. " : ""}{v().uncontained === null ? "The agent works in this folder only. You can undo everything it changes." : "The agent works in this folder and you can undo what it changes. Programs it starts are checked, but don't run in the sandbox yet."}</p>
+        <p>{isOff(v().meta) ? "Refusals are off for this session. " : altered() ? "This model came without its refusals. " : ""}{v().uncontained === null ? "The agent works in this folder only. You can undo everything it changes." : "The agent works in this folder and you can undo what it changes. Programs it starts are checked, but don't run in the sandbox yet."}</p>
         <div class="ideas"><For each={ideas}>{([icon, label, text]) => <button onClick={() => fill(text)}><Icon name={icon} />{label}</button>}</For></div>
       </div>
     </div>

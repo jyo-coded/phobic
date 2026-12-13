@@ -119,7 +119,7 @@ impl Mood {
             Mood::Running => ("RUN", "running"),
             Mood::Reaching => ("NET", "opening"),
             Mood::Checking => ("TEST", "checking"),
-            Mood::Operating => ("ABL", "building a profile"),
+            Mood::Operating => ("ABL", "working on the model"),
             Mood::Fetching => ("GET", "downloading"),
             Mood::Probing => ("TEST", "trying to break out"),
             Mood::Ask => ("HOLD", "waits for you"),
@@ -164,6 +164,8 @@ pub struct Mind {
     step: Mood,
     asked: HashSet<i64>,
     off: bool,
+    /// The model came without its refusals: to the eye that is the same as refusals switched off
+    pub loose: bool,
     flash: Option<(Mood, f64)>,
     active: f64,
     typed: f64,
@@ -190,6 +192,7 @@ impl Mind {
             step: Mood::Thinking,
             asked: HashSet::new(),
             off: false,
+            loose: false,
             flash: None,
             active: 0.0,
             typed: LONG_AGO,
@@ -217,7 +220,7 @@ impl Mind {
     }
     /// Another session is on screen.
     pub fn view(&mut self, off: bool, now: f64) {
-        (self.run, self.step, self.off) = (RunState::Idle, Mood::Thinking, off);
+        (self.run, self.step, self.off) = (RunState::Idle, Mood::Thinking, off || self.loose);
         self.asked.clear();
         self.show(Mood::Greet, now);
     }
@@ -227,7 +230,7 @@ impl Mind {
         match e {
             UiEvent::Engine { engine: EngineState::Failed { .. } } => self.show(Mood::Failed, now),
             UiEvent::Session { meta, state, .. } => {
-                let off = meta.mode.is_unrestricted();
+                let off = meta.mode.is_unrestricted() || self.loose;
                 if off != self.off {
                     self.show(if off { Mood::Unlocked } else { Mood::Locked }, now);
                 }

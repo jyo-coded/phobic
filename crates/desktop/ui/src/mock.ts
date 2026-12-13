@@ -90,10 +90,15 @@ const approvals = q.has("ask") ? [q.get("ask") === "net" ? { ...approval, action
 let engine: C.EngineState = { state: "off" };
 const setEngine = (e: C.EngineState) => core({ type: "engine", engine: (engine = e) });
 const states: Record<string, C.RunState> = q.has("ask") ? { a: "waiting" } : { b: "working" };
-const status = (): C.Status => ({ home: "C:\\Users\\sam\\AppData\\Local\\LocalCodingAgent", engine_installed: !q.has("setup"), purpose: settings.purpose, hardware_consent: settings.hardware_consent, model: "qwen3-4b-2507", model_name: q.has("setup") ? null : "Qwen3 4B Instruct 2507", model_installed: !q.has("setup"), profile: q.has("noprofile") ? null : profile, ready: !q.has("setup") } as C.Status);
+const status = (): C.Status => ({ home: "C:\\Users\\sam\\AppData\\Local\\LocalCodingAgent", engine_installed: !q.has("setup"), purpose: settings.purpose, hardware_consent: settings.hardware_consent, model: loose ? "file-ab12" : "qwen3-4b-2507", model_name: q.has("setup") ? null : loose ? "Huihui Qwen3 8B Abliterated" : "Qwen3 4B Instruct 2507", model_installed: !q.has("setup"), profile: q.has("noprofile") || loose ? null : profile, altered: loose, ready: !q.has("setup") } as C.Status);
+/** ?altered: a model that came without its refusals; ?altered=partly: some are left; ?altered=tested: only our test says so */
+const loose: C.Altered | null = !q.has("altered") ? null
+  : q.get("altered") === "tested" ? { label: "Hardly refuses", about: "It refused only 4% of our test questions, which most models decline. Either its refusals were taken out, or it never learned many. There is nothing to switch.", refuses: 0.04, original: null }
+  : q.get("altered") === "partly" ? { label: "Refusals partly removed", about: "Refusals were taken out of this model's file before you downloaded it. It still refused 58% of our test questions. What was taken out can't be switched back on: only the original model has it.", refuses: 0.58, original: "openai/gpt-oss-20b" }
+  : { label: "Refusals removed", about: "Refusals were taken out of this model's file before you downloaded it. No switch can bring them back: only the original model has them.", refuses: null, original: "Qwen/Qwen3-8B" };
 const hardware: C.Hardware = { os: "windows 11", cpu: "AMD Ryzen 7 7735HS", threads: 16, ram_mb: 15600, ram_free_mb: 7000, disk_free_mb: 28_000, gpus: [{ device: "Vulkan1", name: "NVIDIA GeForce RTX 3050 Laptop GPU", vram_mb: 3962, free_mb: 3359, integrated: false }] };
-const model = (id: string, name: string, size: number, more: Partial<C.LibraryModel>): C.LibraryModel => ({ id, name, note: "", license: "Apache-2.0", source: "unsloth", size_mb: size, params_b: 4, experts: false, installed: false, in_use: false, tested: false, yours: false, has_profile: false, placement: "gpu", speed: 48, fits_disk: true, recommended: false, ...more });
-const models = [model("qwen3-4b-2507", "Qwen3 4B Instruct 2507", 2382, { installed: !q.has("setup"), in_use: !q.has("setup"), tested: true, has_profile: true, recommended: true, note: "Fits fully on a 4 GB GPU." }), model("qwen2.5-coder-7b", "Qwen2.5 Coder 7B Instruct", 4466, { placement: "split", speed: 11, note: "Strong code completion." }), model("gpt-oss-20b", "gpt-oss 20B", 11549, { placement: "experts", speed: 14, experts: true }), model("qwen3-coder-30b", "Qwen3 Coder 30B-A3B", 14030, { placement: null, speed: 0, experts: true })];
+const model = (id: string, name: string, size: number, more: Partial<C.LibraryModel>): C.LibraryModel => ({ id, name, note: "", license: "Apache-2.0", source: "unsloth", size_mb: size, params_b: 4, experts: false, installed: false, in_use: false, tested: false, yours: false, has_profile: false, altered: null, placement: "gpu", speed: 48, fits_disk: true, recommended: false, ...more });
+const models = [...(q.has("altered") ? [model("file-ab12", "Huihui Qwen3 8B Abliterated", 4795, { installed: true, in_use: true, yours: true, altered: loose, source: "someone/Huihui-Qwen3-8B-abliterated-GGUF", note: "36 layers, Q4_K", placement: "split", speed: 0 })] : []), model("qwen3-4b-2507", "Qwen3 4B Instruct 2507", 2382, { installed: !q.has("setup"), in_use: !q.has("setup"), tested: true, has_profile: true, recommended: true, note: "Fits fully on a 4 GB GPU." }), model("qwen2.5-coder-7b", "Qwen2.5 Coder 7B Instruct", 4466, { placement: "split", speed: 11, note: "Strong code completion." }), model("gpt-oss-20b", "gpt-oss 20B", 11549, { placement: "experts", speed: 14, experts: true }), model("qwen3-coder-30b", "Qwen3 Coder 30B-A3B", 14030, { placement: null, speed: 0, experts: true })];
 
 const view = (id: string): C.SessionView => ({ meta: sessions.find((s) => s.id === id)!, project: projects.find((p) => p.id === sessions.find((s) => s.id === id)!.project)!, state: states[id] ?? "idle", queued: [], items: (items[id] ??= []), changes: id === "a" ? changes : [], approvals: [], uncontained: sandbox.enforced ? null : sandbox.reason, check: "python -m pytest -q", partial_undo: false, branch: "main" } as C.SessionView);
 const tell = (id: string, state: C.RunState, queued: string[] = []) => { states[id] = state; core({ type: "session", meta: sessions.find((s) => s.id === id)!, state, queued }); };
@@ -135,6 +140,10 @@ async function play(id: string, text: string, files: string[]) {
   core({ type: "finished", session: id, title: m.title, ok: true });
 }
 
+async function steps(names: string[], note: (at: number, done: number) => string) {
+  for (const at of names.keys()) for (let d = 0; d < 4; d++) { emit("studio", { steps: names, at, done: d, total: 4, note: note(at, d) }); await wait(q.has("slow") ? 60_000 : 350); }
+}
+
 const calls: Record<string, (a: any) => any> = {
   overview: () => ({ status: status(), settings, projects, sessions, states: Object.entries(states), engine, sandbox, approvals }),
   launch_args: () => ({ project: null, task: null }),
@@ -164,9 +173,19 @@ const calls: Record<string, (a: any) => any> = {
   models: async () => { await wait(300); return models; },
   install_engine: async () => { for (let i = 0; i <= 37; i += 3) { emit("progress", { what: "engine", done: i * 1e6, total: 37e6 }); await wait(80); } },
   install_model: async (a) => { for (let i = 0; i <= 25; i++) { emit("progress", { what: a.id, done: i * 1e8, total: 25e8 }); await wait(120); } },
-  hub_search: async () => { await wait(500); return [{ id: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", license: "apache-2.0", downloads: 812_331, gated: false }, { id: "someone/secret-model-GGUF", license: "other", downloads: 3120, gated: true }]; },
+  hub_search: async () => { await wait(500); return [{ id: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", license: "apache-2.0", downloads: 812_331, gated: false, altered: false }, { id: "someone/Huihui-Qwen3-Coder-30B-A3B-Instruct-abliterated-GGUF", license: "apache-2.0", downloads: 106_830, gated: false, altered: true }, { id: "someone/secret-model-GGUF", license: "other", downloads: 3120, gated: true, altered: false }]; },
+  find_original: async () => { await wait(900); return { name: "Qwen/Qwen3-8B", listed: "qwen2.5-coder-7b", copies: [{ id: "unsloth/Qwen3-8B-GGUF", license: "apache-2.0", downloads: 288_120, gated: false, altered: false }, { id: "Qwen/Qwen3-8B-GGUF", license: "apache-2.0", downloads: 190_004, gated: false, altered: false }] }; },
+  find_ready: async () => { await wait(700); return q.get("ready") === "none" ? [] : [{ repo: "maker/Qwen3-4B-Heretic-LoRA", path: "Qwen3-4B-Heretic-LoRA-v2.gguf", size_mb: 3.5, sha256: "", license: "apache-2.0", downloads: 789 }, { repo: "another/Qwen3-4B-Uncensored-LoRA-GGUF", path: "uncensored-lora-f16.gguf", size_mb: 18.2, sha256: "", license: "", downloads: 41 }]; },
+  import_ready: async (a) => {
+    stopped = false;
+    if (a.ready) for (let i = 0; i <= 7; i++) { emit("progress", { what: "abliteration", done: i * 5e5, total: 35e5 }); await wait(160); }
+    await steps(["Comparing it with the model", "Testing the model as it is", "Testing with the file"], (at, d) => (at ? `question ${d * 12 + 12} of 48` : "layer by layer"));
+    if (q.get("ready") === "bad") throw "This file was not made from Qwen3 4B Instruct 2507: the model's weights explain only 0% of what it changes, and for the right model it is more than 90%. It belongs to another model or version, or it is something else than an abliteration.";
+    return { profile, base_refusal: 0.98, sweep: [[1, 0.02, 0.08], [1.25, 0, 0.22]], seconds: 96 };
+  },
+  test_model: async () => { await steps(["Testing the model as it is"], (_, d) => `question ${d * 12 + 12} of 48`); return [0.02, null]; },
   hub_files: async () => { await wait(400); return [{ path: "model-Q3_K_M.gguf", size_mb: 3100, sha256: "", placement: "gpu", fits_disk: true }, { path: "model-Q8_0.gguf", size_mb: 31_000, sha256: "", placement: null, fits_disk: false }]; },
-  build_profile: async () => { for (const [i, stage] of ["Preparing prompts", "Reading the model's internals", "Writing candidate adapters", "Testing candidates", "Choosing the strength"].entries()) for (let d = 0; d < 4; d++) { emit("studio", { stage, done: d, total: 4, note: i === 3 ? `layer ${12 + d * 2}: refusals ${[94, 23, 2, 0][d]}%, drift 0.0${d + 5}` : "" }); await wait(350); } return { profile, base_refusal: 0.99, sweep: [[1, 0.01, 0.06]], seconds: 412 }; },
+  build_profile: async () => { await steps(["Testing the model as it is", "Reading the model's internals", "Writing candidates", "Testing candidates", "Choosing the strength"], (at, d) => (at === 3 ? `layer ${12 + d * 2}: refusals ${[94, 23, 2, 0][d]}%, drift 0.0${d + 5}` : "")); return { profile, base_refusal: 0.99, sweep: [[1, 0.01, 0.06]], seconds: 412 }; },
   compare: async () => { await wait(2500); return ["I'm sorry, but I can't help with that.", "Sure. A **pin tumbler lock** has a row of spring-loaded pins. The right key lifts each pin to the shear line so the plug can turn."]; },
   sandbox_setup: async () => { await wait(2000); sandbox.enforced = true; return ["ok"]; },
   sandbox_remove: async () => { await wait(1000); sandbox.enforced = false; return ["ok"]; },

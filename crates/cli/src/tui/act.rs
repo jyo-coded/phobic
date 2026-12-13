@@ -3,11 +3,13 @@
 use std::time::Instant;
 
 use agentcore::hub::{EngineState, SessionView};
+use agentcore::hw::Hardware;
 use agentcore::library::{self, LibraryModel};
 use agentcore::policy::Permission;
+use agentcore::refusals::Altered;
 use agentcore::settings::Settings;
 use agentcore::store::{ItemBody, Level, ProjectSettings, SessionMeta};
-use agentcore::{app as core_app, sandbox, Mode};
+use agentcore::{app as core_app, sandbox, studio, Mode};
 use anyhow::{Context, Result};
 
 use super::app::{App, Hint, Job};
@@ -17,7 +19,8 @@ use super::mind::Mood;
 use super::style::{Line, Style};
 use super::themes;
 use crate::settings::{self as table, Kind};
-use crate::{commands, ops, report, view};
+use crate::ops::{self, From, Target, Wish};
+use crate::{commands, report, view};
 
 /// What the text typed so far could become.
 pub fn hints(a: &App, text: &str) -> Vec<Hint> {
@@ -41,7 +44,7 @@ pub fn hints(a: &App, text: &str) -> Vec<Hint> {
             Some(Kind::Choice(l)) => l.iter().map(|(k, n)| hint(k, n.to_string())).collect(),
             _ => vec![],
         },
-        _ if first => c.words.iter().map(|w| Hint { whole: !matches!(*w, "allow" | "block" | "forget" | "search" | "install" | "add" | "remove" | "size" | "hold"), put: format!("{w} "), name: w.to_string(), about: String::new() }).collect(),
+        _ if first => c.words.iter().map(|w| Hint { whole: !matches!(*w, "allow" | "block" | "forget" | "search" | "install" | "add" | "import" | "size" | "hold") && !(c.name == "models" && *w == "remove"), put: format!("{w} "), name: w.to_string(), about: String::new() }).collect(),
         _ => vec![],
     };
     all.retain(|h| h.name.to_lowercase().starts_with(&low) && h.put.trim_end() != low);
@@ -597,7 +600,7 @@ pub fn set_mode(a: &mut App, off: bool, strength: Option<f32>) {
     let said = move |a: &mut App, m: Mode| {
         a.mode = m;
         match m {
-            Mode::Original => note(a, "Refusals on: the model as its makers released it."),
+            Mode::Original => note(a, report::refusals_on(a.altered.as_ref(), core_app::status().profile.is_some())),
             Mode::Unrestricted(s) => note(a, format!("Refusals off, strength {s}. The guard, the sandbox and the proxy work as before.")),
         }
     };
@@ -606,7 +609,9 @@ pub fn set_mode(a: &mut App, off: bool, strength: Option<f32>) {
     }
     let now = a.now();
     if !off {
-        a.mind.show(Mood::Locked, now);
+        if a.altered.is_none() {
+            a.mind.show(Mood::Locked, now);
+        }
         return said(a, Mode::Original);
     }
     let check = move || -> Result<Mode> {
@@ -614,7 +619,10 @@ pub fn set_mode(a: &mut App, off: bool, strength: Option<f32>) {
         if !Settings::load().engine_url.trim().is_empty() {
             anyhow::bail!("The refusal switch needs the built-in engine. An external engine is connected.");
         }
-        let p = st.profile.context("This model has no refusal profile yet. /abl builds one.")?;
+        let p = st.profile.with_context(|| match &st.altered {
+            Some(a) => format!("There is nothing to switch. {}", a.about),
+            None => "The switch needs an abliteration file, and this model has none yet. /abl builds or finds one.".into(),
+        })?;
         Ok(Mode::Unrestricted((strength.unwrap_or(p.recommended).clamp(0.125, 2.0) * 8.0).round() / 8.0))
     };
     match check() {
@@ -628,6 +636,10 @@ pub fn set_mode(a: &mut App, off: bool, strength: Option<f32>) {
 
 fn mode(a: &mut App, arg: &str) {
     let profile = core_app::status().profile;
+    // whatever was asked for, there is nothing to switch
+    if let (None, Some(x)) = (&profile, a.altered.clone()) {
+        return nothing_to_switch(a, x, !a.settings.engine_url.is_empty());
+    }
     match arg {
         "on" => set_mode(a, false, None),
         "off" => set_mode(a, true, None),
@@ -635,10 +647,10 @@ fn mode(a: &mut App, arg: &str) {
         "" => {
             let Some(p) = profile else {
                 let external = !a.settings.engine_url.is_empty();
-                return warn(a, if external { "An external engine is connected. The refusal switch needs the built-in one: /engine built-in" } else { "This model has no refusal profile yet. /abl builds one; the model itself is never changed." });
+                return warn(a, if external { "An external engine is connected. The refusal switch needs the built-in one: /engine built-in" } else { "The switch needs an abliteration file, and this model has none yet. /abl builds or finds one; the model itself is never changed." });
             };
             let now = if let Mode::Unrestricted(s) = a.mode { Some(s) } else { None };
-            let mut rows = vec![Row::new("on", "Refusals on").about("the model as its makers released it").on(now.is_none()), Row::new("off", "Refusals off").value(format!("{}", p.recommended)).about("answers directly. The protection stays on").on(now == Some(p.recommended))];
+            let mut rows = vec![Row::new("on", "Refusals on").about(if a.altered.is_some() { "the model as you downloaded it" } else { "the model as its makers released it" }).on(now.is_none()), Row::new("off", "Refusals off").value(format!("{}", p.recommended)).about("answers directly. The protection stays on").on(now == Some(p.recommended))];
             if p.strong != p.recommended {
                 rows.push(Row::new("strong", "Off, stronger").value(format!("{}", p.strong)).about("for when it still declines. A little less precise").on(now == Some(p.strong)));
             }
@@ -648,7 +660,7 @@ fn mode(a: &mut App, arg: &str) {
                     return Then::Stay;
                 }
                 if r.id == "card" {
-                    let mut l = vec![view::head(&format!("Refusal profile of {}", a.model), &a.look)];
+                    let mut l = vec![view::head(&format!("Abliteration file of {}", a.model), &a.look)];
                     l.extend(report::profile(&p, None, &a.look));
                     show(a, l);
                 } else {
@@ -662,6 +674,32 @@ fn mode(a: &mut App, arg: &str) {
             _ => a.toast("/mode on, off, strong, or a strength from 0.5 to 2"),
         },
     }
+}
+
+/// A model that came without its refusals: says so, and what can be done.
+fn nothing_to_switch(a: &mut App, x: Altered, external: bool) {
+    let about = vec![Line::of(format!("  {}", x.about), a.look.text())];
+    if external {
+        let mut l = vec![view::head(&x.label, &a.look)];
+        l.extend(about);
+        return show(a, l);
+    }
+    let some = x.refuses.is_some_and(|r| r > agentcore::refusals::HARDLY);
+    let mut rows = vec![Row::new("original", "Get the original").about(x.original.unwrap_or_else(|| "looks up what it was made from".into())), Row::new("test", "Test how often it refuses").about("about a minute")];
+    if some {
+        rows.push(Row::new("abl", "Take out the rest").about("with an abliteration file; what is left can then be switched"));
+    }
+    a.menu = Some(Menu::new(x.label, rows, |a, r, p| {
+        if p != Press::Enter {
+            return Then::Stay;
+        }
+        match r.id.as_str() {
+            "original" => original(a, ""),
+            "test" => abl(a, "test"),
+            _ => abl(a, ""),
+        }
+        Then::Close
+    }).about(about));
 }
 
 // -------------------------------------------------------------------- models
@@ -680,7 +718,7 @@ fn job<T: Send + 'static>(a: &mut App, title: String, bytes: bool, work: impl st
             Err(e) => a.error(&e),
         }
     });
-    a.job = Some(Job { title, stage: String::new(), note: String::new(), done: 0, total: if bytes { 1 } else { 0 }, bytes, began: Instant::now(), stop });
+    a.job = Some(Job { title, stage: String::new(), note: String::new(), done: 0, total: if bytes { 1 } else { 0 }, bytes, step: (0, 0), began: Instant::now(), stop });
 }
 fn free(a: &mut App) -> bool {
     if a.job.is_some() {
@@ -783,6 +821,10 @@ fn choose(a: &mut App, id: String) {
                     a.mode = Mode::Original;
                     a.go(async move { hub.unload().await }, move |a, _| {
                         note(a, format!("{name} answers from now on. It loads when you type."));
+                        if let Some(x) = &s.altered {
+                            let l = Line::of("! ", a.look.s(a.look.ember).bold()).add(format!("{} Running code and new sites ask first with it. /models original  finds the one it was made from.", x.about), a.look.quiet());
+                            a.say(l.wrap(a.width(), 2));
+                        }
                         if a.session.is_some() {
                             set_mode(a, false, None);
                         }
@@ -841,6 +883,7 @@ fn models(a: &mut App, args: &str) {
             );
         }),
         "search" => find_models(a, &rest),
+        "original" => original(a, &rest),
         "add" => add(a, &rest),
         "install" | "remove" if !rest.is_empty() => {
             let gone = first == "remove";
@@ -851,8 +894,50 @@ fn models(a: &mut App, args: &str) {
                 Err(e) => a.toast(format!("{e:#}")),
             })
         }
-        _ => a.toast("/models, or /models search <words>, install <name>, add <file>, remove <name>"),
+        _ => a.toast("/models, or /models search <words>, install <name>, add <file>, original [name], remove <name>"),
     }
+}
+
+/// The unaltered model that one without refusals was made from, and where to get it.
+fn original(a: &mut App, words: &str) {
+    let words = words.to_string();
+    with_models(a, move |a, list, _| {
+        let m = if words.is_empty() { list.iter().find(|m| m.in_use).context("Choose a model first, or name one.") } else { ops::pick(&list, &words) };
+        let m = match m {
+            Ok(m) => m.clone(),
+            Err(e) => return a.toast(format!("{e:#}")),
+        };
+        a.toast("Looking for the original on Hugging Face…");
+        let id = m.id.clone();
+        a.attempt(async move { library::original_of(&id).await }, move |a, o| {
+            a.toast = None;
+            let mut rows = vec![];
+            let listed = o.listed.as_ref().and_then(|id| list.iter().find(|x| x.id == *id)).cloned();
+            if let Some(l) = &listed {
+                rows.push(Row::head("From our own list"));
+                rows.push(Row::new("+listed", l.name.clone()).value(if l.installed { "installed" } else { "" }).about(report::model_facts(l)));
+            }
+            if !o.copies.is_empty() {
+                rows.push(Row::head("On Hugging Face"));
+                rows.extend(o.copies.iter().map(|r| Row::new(r.id.clone(), r.id.clone()).about(format!("{} downloads · {}", r.downloads, if r.license.is_empty() { "no licence given" } else { &r.license }))));
+            }
+            if rows.is_empty() {
+                return warn(a, &format!("{} was made from {}. Nobody offers a copy of it that this app can use.", m.name, o.name));
+            }
+            let about = vec![Line::of(format!("  {} was made from {}, which still has its refusals. With an abliteration file, they can be switched off and on again.", m.name, o.name), a.look.quiet())];
+            a.menu = Some(Menu::new("The original", rows, move |a, r, p| {
+                if p != Press::Enter {
+                    return Then::Stay;
+                }
+                match (&listed, r.id.as_str()) {
+                    (Some(l), "+listed") if l.installed => choose(a, l.id.clone()),
+                    (Some(l), "+listed") => offer(a, l.clone()),
+                    (_, repo) => files_of(a, repo.to_string(), o.copies.iter().find(|x| x.id == repo).map(|x| x.license.clone()).unwrap_or_default(), false),
+                }
+                Then::Close
+            }).about(about));
+        });
+    });
 }
 
 fn offer(a: &mut App, m: LibraryModel) {
@@ -882,7 +967,7 @@ fn offer(a: &mut App, m: LibraryModel) {
     });
 }
 fn remove(a: &mut App, m: LibraryModel) {
-    let text = if m.yours && m.source.is_empty() { "  It is only taken off the list. Your file stays where it is." } else { "  The downloaded file is deleted. Its refusal profile stays." };
+    let text = if m.yours && m.source.is_empty() { "  It is only taken off the list. Your file stays where it is." } else { "  The downloaded file is deleted. Its abliteration file stays." };
     let about = vec![Line::of(text, a.look.quiet())];
     a.confirm(format!("Remove {}?", m.name), about, "Yes, remove it", move |a| {
         a.with_hub(move |a, hub| {
@@ -924,18 +1009,19 @@ fn find_models(a: &mut App, words: &str) {
         if list.is_empty() {
             return a.toast("Nothing found.");
         }
-        let rows = list.iter().map(|r| Row::new(r.id.clone(), r.id.clone()).value(if r.gated { "needs an account" } else { "" }).about(format!("{} downloads · {}", r.downloads, if r.license.is_empty() { "no licence given" } else { &r.license }))).collect();
+        let rows = list.iter().map(|r| Row::new(r.id.clone(), r.id.clone()).value(if r.gated { "needs an account" } else if r.altered { "refusals removed" } else { "" }).about(format!("{} downloads · {}", r.downloads, if r.license.is_empty() { "no licence given" } else { &r.license }))).collect();
         a.menu = Some(Menu::new(title, rows, move |a, r, p| {
             if p != Press::Enter {
                 return Then::Stay;
             }
-            let license = list.iter().find(|x| x.id == r.id).map(|x| x.license.clone()).unwrap_or_default();
-            files_of(a, r.id.clone(), license);
+            let Some(x) = list.iter().find(|x| x.id == r.id) else { return Then::Stay };
+            files_of(a, r.id.clone(), x.license.clone(), x.altered);
             Then::Close
         }));
     });
 }
-fn files_of(a: &mut App, repo: String, license: String) {
+/// `altered`: refusals were taken out of it, which should be known before it is downloaded
+fn files_of(a: &mut App, repo: String, license: String, altered: bool) {
     a.toast("Looking at its files…");
     let name = repo.clone();
     let get = async move {
@@ -960,6 +1046,10 @@ fn files_of(a: &mut App, repo: String, license: String) {
             }
             let (repo, license, look) = (repo.clone(), license.clone(), a.look);
             let about = vec![view::pair("download", view::gb(f.size_mb as u64), &format!("from huggingface.co/{repo}"), &look), view::pair("licence", if license.is_empty() { "none given".into() } else { license.clone() }, "", &look), view::pair("here", f.placement.map(report::place).unwrap_or("too big for this computer"), "not tested by us", &look)];
+            let mut about = about;
+            if altered {
+                about.push(Line::of("  Refusals were taken out of this model for good: the switch can't bring them back. To be able to switch, take the original instead.", look.s(look.need)));
+            }
             a.confirm(format!("Download {}?", f.path), about, "Yes, download it", move |a| {
                 if !free(a) {
                     return;
@@ -975,6 +1065,7 @@ fn files_of(a: &mut App, repo: String, license: String) {
     });
 }
 
+/// The abliteration file behind the switch: `/abl` alone shows what can be done, with words it goes there directly.
 fn abl(a: &mut App, words: &str) {
     if a.busy() {
         return a.toast("Stop the agent first (Esc).");
@@ -982,32 +1073,25 @@ fn abl(a: &mut App, words: &str) {
     if !free(a) {
         return;
     }
-    if words.is_empty() {
-        // several models: which one?
-        return with_models(a, |a, list, _| {
+    match ops::wish(words) {
+        Wish::Any => with_models(a, |a, list, _| {
             let some: Vec<_> = list.into_iter().filter(|m| m.installed).collect();
-            if some.is_empty() {
-                return warn(a, "There is no model yet. /models downloads one.");
+            match &some[..] {
+                [] => warn(a, "There is no model yet. /models downloads one."),
+                [one] => with_target(a, &one.id, abl_menu),
+                _ => which_model(a, some),
             }
-            let mut rows: Vec<Row> = some.iter().map(|m| Row::new(m.id.clone(), m.name.clone()).value(if m.has_profile { "has a profile" } else { "" }).about(view::gb(m.size_mb as u64)).on(m.in_use)).collect();
-            rows.push(Row::new("+file", "A .gguf file").about("that is not in the list"));
-            let about = vec![Line::of("  Finds what makes a model refuse, and builds a small add-on that can switch it off. The model file is never changed.", a.look.quiet())];
-            a.menu = Some(
-                Menu::new("Build a refusal profile for…", rows, |a, r, p| {
-                    if p != Press::Enter {
-                        return Then::Stay;
-                    }
-                    if r.id == "+file" {
-                        a.form = Some(Form::new("Which file?", "", "path to a .gguf file", |a, t| if !t.is_empty() { abl(a, &t) }));
-                    } else {
-                        abl(a, &r.id);
-                    }
-                    Then::Close
-                })
-                .about(about),
-            );
-        });
+        }),
+        Wish::Build(m) => with_target(a, &m, build),
+        Wish::Find(m) => with_target(a, &m, look_for),
+        Wish::Import(file, m) if file.is_empty() => with_target(a, &m, ask_file),
+        Wish::Import(file, m) => with_target(a, &m, move |a, hw, t| take(a, hw, t, &file)),
+        Wish::Test(m) => with_target(a, &m, test),
+        Wish::Remove(m) => with_target(a, &m, |a, _, t| take_away(a, t)),
     }
+}
+
+fn with_target(a: &mut App, words: &str, f: impl FnOnce(&mut App, Hardware, Target) + Send + 'static) {
     let words = words.to_string();
     a.toast("Looking at the model and the hardware…");
     let get = async move {
@@ -1016,32 +1100,205 @@ fn abl(a: &mut App, words: &str) {
     };
     a.attempt(get, |a, (hw, t)| {
         a.toast = None;
-        let (about, plan) = match ops::abl_facts(&t, &hw, &a.look) {
-            Ok(x) => x,
-            Err(e) => return a.error(&e),
-        };
-        a.confirm(format!("Build a refusal profile for {}?", t.name), about, "Yes, start", move |a| {
-            a.with_hub(move |a, hub| {
-                let tell = a.sender();
-                let sink: agentcore::studio::Sink = std::sync::Arc::new(move |p| {
-                    tell(Box::new(move |a| {
-                        if let Some(j) = &mut a.job {
-                            // six stages, one after the other
-                            let stage = ["Preparing prompts", "Reading the model's internals", "Writing candidate adapters", "Testing candidates", "Choosing the strength", "Done"].iter().position(|s| *s == p.stage).unwrap_or(0) as u64;
-                            (j.stage, j.note) = (p.stage.clone(), p.note.clone());
-                            (j.done, j.total) = (stage * 100 + if p.total > 0 { p.done as u64 * 100 / p.total as u64 } else { 0 }, 500);
-                        }
-                    }))
-                });
-                let (name, base) = (t.name.clone(), t.listed);
-                let work = async move { hub.with_free_gpu(ops::abl(t, plan, sink)).await? };
-                job(a, format!("Refusal profile for {name}"), false, work, move |a, o| {
-                    let mut l = vec![view::head(&format!("Refusal profile for {name}, built in {:.0} min", o.seconds / 60.0), &a.look)];
-                    l.extend(report::profile(&o.profile, Some(o.base_refusal), &a.look));
-                    l.push(Line::of(if base { "  /mode off  uses it in this session. /compare <question>  shows the difference." } else { "  /models add <file>  puts the model on the list, then /mode off uses the profile." }, a.look.quiet()));
-                    show(a, l);
-                    a.refresh();
-                });
+        f(a, hw, t)
+    });
+}
+
+const ABOUT: &str = "  It takes out the direction in a model that leads to refusals, for as long as the switch is on. The model itself is never changed.";
+
+fn which_model(a: &mut App, some: Vec<LibraryModel>) {
+    let mut rows: Vec<Row> = some.iter().map(|m| Row::new(m.id.clone(), m.name.clone()).value(match &m.altered { Some(x) => x.label.to_lowercase(), None if m.has_profile => "has one".into(), None => String::new() }).about(view::gb(m.size_mb as u64)).on(m.in_use)).collect();
+    rows.push(Row::new("+file", "A .gguf file").about("that is not in the list"));
+    let about = vec![Line::of(ABOUT, a.look.quiet())];
+    a.menu = Some(
+        Menu::new("Abliteration file for…", rows, |a, r, p| {
+            if p != Press::Enter {
+                return Then::Stay;
+            }
+            if r.id == "+file" {
+                a.form = Some(Form::new("Which model?", "", "path to a .gguf file", |a, t| if !t.is_empty() { with_target(a, &t, abl_menu) }));
+            } else {
+                with_target(a, &r.id, abl_menu);
+            }
+            Then::Close
+        })
+        .about(about),
+    );
+}
+
+/// Everything that can be done for one model
+fn abl_menu(a: &mut App, hw: Hardware, t: Target) {
+    let has = agentcore::profile::for_model(&t.sha256);
+    let mut about = vec![Line::of(t.altered.as_ref().map(|x| format!("  {}", x.about)).unwrap_or_else(|| ABOUT.into()), a.look.quiet())];
+    if let Some(p) = &has {
+        about.push(Line::of(format!("  It has one: strength {}.", p.recommended), a.look.text()).add(format!(" {}", p.method), a.look.dim()));
+    }
+    let mut rows = vec![];
+    if t.altered.is_some() && t.id.is_some() {
+        rows.push(Row::new("original", "Get the original model").about("it still has its refusals"));
+    }
+    rows.push(Row::new("build", if has.is_some() { "Build it again here" } else { "Build it here" }).about("5 to 20 minutes on a graphics card, without the internet"));
+    rows.push(Row::new("find", "Look for a ready-made one").about("on Hugging Face"));
+    rows.push(Row::new("file", "Use a file or a repository").about("a .gguf file, or maker/Repo"));
+    rows.push(Row::new("test", "Test how often the model refuses").about("about a minute"));
+    if has.is_some() {
+        rows.push(Row::new("card", "What was measured").about("refusals and drift for each strength"));
+        rows.push(Row::new("remove", "Take it away").about("a copy is kept"));
+    }
+    a.menu = Some(Menu::new(format!("Abliteration file for {}", t.name), rows, move |a, r, p| {
+        if p != Press::Enter {
+            return Then::Stay;
+        }
+        let (hw, t) = (hw.clone(), t.clone());
+        match r.id.as_str() {
+            "original" => original(a, t.id.as_deref().unwrap_or_default()),
+            "build" => build(a, hw, t),
+            "find" => look_for(a, hw, t),
+            "file" => ask_file(a, hw, t),
+            "test" => test(a, hw, t),
+            "remove" => take_away(a, t),
+            _ => {
+                let mut l = vec![view::head(&format!("Abliteration file of {}", t.name), &a.look)];
+                l.extend(has.iter().flat_map(|p| report::profile(p, None, &a.look)));
+                show(a, l);
+            }
+        }
+        Then::Close
+    }).about(about));
+}
+
+/// Passes the steps of a job on to the line that shows it.
+fn step_by_step(a: &App) -> studio::Sink {
+    let tell = a.sender();
+    std::sync::Arc::new(move |p| {
+        tell(Box::new(move |a| {
+            if let Some(j) = &mut a.job {
+                (j.stage, j.note, j.bytes) = (p.step().into(), p.note.clone(), false);
+                j.step = (p.at as usize + 1, p.steps.len());
+                (j.done, j.total) = ((p.part() * 1000.0) as u64, 1000);
+            }
+        }))
+    })
+}
+
+fn built(a: &mut App, t: &Target, o: studio::Outcome) {
+    let mut l = vec![view::head(&format!("Abliteration file for {}, ready after {:.0} min", t.name, (o.seconds / 60.0).max(1.0)), &a.look)];
+    l.extend(report::profile(&o.profile, Some(o.base_refusal), &a.look));
+    l.push(Line::of(if t.id.is_some() { "  /mode off  uses it in this session. /compare <question>  shows the difference." } else { "  /models add <file>  puts the model on the list, then /mode off uses it." }, a.look.quiet()));
+    show(a, l);
+    a.refresh();
+}
+
+fn build(a: &mut App, hw: Hardware, t: Target) {
+    let (about, plan) = match ops::build_facts(&t, &hw, &a.look) {
+        Ok(x) => x,
+        Err(e) => return a.error(&e),
+    };
+    a.confirm(format!("Build an abliteration file for {}?", t.name), about, "Yes, start", move |a| {
+        a.with_hub(move |a, hub| {
+            let (sink, model) = (step_by_step(a), t.clone());
+            let work = async move { hub.with_free_gpu(ops::build(model, plan, sink)).await? };
+            job(a, format!("Abliteration file for {}", t.name), false, work, move |a, o| built(a, &t, o));
+        });
+    });
+}
+
+/// Ready-made files for this model on Hugging Face
+fn look_for(a: &mut App, hw: Hardware, t: Target) {
+    a.toast("Looking on Hugging Face…");
+    let model = t.clone();
+    a.attempt(async move { ops::found(&model).await }, move |a, list| {
+        a.toast = None;
+        if list.is_empty() {
+            return warn(a, &format!("Nobody has published one for {} that can be used here. /abl builds one.", t.name));
+        }
+        let rows = list.iter().enumerate().map(|(i, r)| Row::new(i.to_string(), r.repo.clone()).value(ops::small(r.size_mb)).about(format!("{} downloads · {}", r.downloads, if r.license.is_empty() { "no licence given" } else { &r.license }))).collect();
+        let about = vec![Line::of("  Made by others. One is compared with your copy of the model, made anew from it, and tested before the switch uses it.", a.look.quiet())];
+        a.menu = Some(Menu::new(format!("Ready-made for {}", t.name), rows, move |a, r, p| {
+            if p != Press::Enter {
+                return Then::Stay;
+            }
+            let Some(f) = r.id.parse::<usize>().ok().and_then(|i| list.get(i)) else { return Then::Stay };
+            import(a, hw.clone(), t.clone(), From::Hub(f.clone()));
+            Then::Close
+        }).about(about));
+    });
+}
+
+fn ask_file(a: &mut App, hw: Hardware, t: Target) {
+    a.form = Some(Form::new("Which abliteration file?", "", "path to a .gguf file, or maker/Repo on Hugging Face", move |a, f| if !f.trim().is_empty() { take(a, hw.clone(), t.clone(), &f) }));
+}
+
+/// A path or a repository
+fn take(a: &mut App, hw: Hardware, t: Target, what: &str) {
+    let (what, dir) = (what.to_string(), a.dir.clone());
+    a.toast("Looking at the file…");
+    a.attempt(async move { ops::ready_made(&what, &dir).await }, move |a, all| {
+        a.toast = None;
+        if let [one] = &all[..] {
+            return import(a, hw, t, one.clone());
+        }
+        let rows = all.iter().enumerate().map(|(i, f)| Row::new(i.to_string(), f.name()).about(if let From::Hub(r) = f { ops::small(r.size_mb) } else { String::new() })).collect();
+        a.menu = Some(Menu::new("Which of its files?", rows, move |a, r, p| {
+            if p != Press::Enter {
+                return Then::Stay;
+            }
+            let Some(f) = r.id.parse::<usize>().ok().and_then(|i| all.get(i)) else { return Then::Stay };
+            import(a, hw.clone(), t.clone(), f.clone());
+            Then::Close
+        }));
+    });
+}
+
+fn import(a: &mut App, hw: Hardware, t: Target, from: From) {
+    let (about, plan) = match ops::import_facts(&t, &from, &hw, &a.look) {
+        Ok(x) => x,
+        Err(e) => return a.error(&e),
+    };
+    a.confirm(format!("Check {} and use it?", from.name()), about, "Yes, check it", move |a| {
+        if !free(a) {
+            return;
+        }
+        a.with_hub(move |a, hub| {
+            let (sink, say, model) = (step_by_step(a), bytes_progress(a), t.clone());
+            let work = async move { hub.with_free_gpu(ops::import(model, from, plan, say, sink)).await? };
+            job(a, format!("Ready-made file for {}", t.name), false, work, move |a, o| built(a, &t, o));
+        });
+    });
+}
+
+fn test(a: &mut App, hw: Hardware, t: Target) {
+    if !free(a) {
+        return;
+    }
+    a.with_hub(move |a, hub| {
+        let (sink, model) = (step_by_step(a), t.clone());
+        let work = async move { hub.with_free_gpu(ops::test(model, &hw, sink)).await? };
+        job(a, format!("Testing {}", t.name), false, work, move |a, (at_once, thinking)| {
+            let l = vec![report::refuses(&t.name, at_once, thinking, &a.look)];
+            show(a, l);
+            a.refresh();
+        });
+    });
+}
+
+fn take_away(a: &mut App, t: Target) {
+    if agentcore::profile::for_model(&t.sha256).is_none() {
+        return warn(a, &format!("{} has no abliteration file.", t.name));
+    }
+    let about = vec![Line::of("  The refusal switch stops working for this model. A copy of the file is kept. If the app came with one for this model, that one is used again.", a.look.quiet())];
+    a.confirm(format!("Take the abliteration file of {} away?", t.name), about, "Yes, take it away", move |a| {
+        a.with_hub(move |a, hub| {
+            let work = async move {
+                hub.unload().await; // the engine has it open
+                agentcore::profile::remove(&t.sha256)
+            };
+            a.attempt(work, |a, _| {
+                note(a, "Taken away. A copy is kept beside the others.");
+                if a.session.is_some() && a.mode.is_unrestricted() {
+                    set_mode(a, false, None);
+                }
+                a.refresh();
             });
         });
     });

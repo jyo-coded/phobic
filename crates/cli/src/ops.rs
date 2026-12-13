@@ -4,13 +4,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agentcore::abliteration::{self, Ready, Source};
 use agentcore::app::{self, Footprint, Plan};
 use agentcore::hw::Hardware;
 use agentcore::library::{self, LibraryModel, Spec};
+use agentcore::refusals::{Altered, Origin};
 use agentcore::{download, engine, gguf, paths, profile, sandbox, studio};
 use anyhow::{bail, Context, Result};
 
-use crate::report::need;
+use crate::report::{self, need};
 use crate::tui::style::Line;
 use crate::tui::themes::Look;
 use crate::view::{gb, pair};
@@ -53,19 +55,54 @@ pub fn pick<'a>(list: &'a [LibraryModel], words: &str) -> Result<&'a LibraryMode
     }
 }
 
-/// The model a refusal profile is built for
+/// The model an abliteration file is for
 #[derive(Clone)]
 pub struct Target {
+    /// Its name in the list of models (None: only a file, so nothing can be used with it yet)
+    pub id: Option<String>,
     pub name: String,
     pub path: PathBuf,
     pub sha256: String,
     pub footprint: Footprint,
-    /// It is in the list of models, so the profile can be used at once
-    pub listed: bool,
+    pub altered: Option<Altered>,
+    /// What it is called on Hugging Face
+    pub base: Option<String>,
 }
 impl Target {
     fn of(s: Spec) -> Target {
-        Target { name: s.name, path: s.path, sha256: s.sha256, footprint: s.footprint, listed: true }
+        Target { id: Some(s.id), name: s.name, path: s.path, sha256: s.sha256, footprint: s.footprint, altered: s.altered, base: s.base }
+    }
+    fn placed(&self, plan: Plan) -> studio::Target {
+        studio::Target { name: self.name.clone(), path: self.path.clone(), sha256: self.sha256.clone(), device: plan.device, placement: plan.placement }
+    }
+}
+
+/// What `abl` is asked to do. The last word in each is the model; empty: the one in use.
+#[derive(Debug, PartialEq)]
+pub enum Wish {
+    /// Nothing was said
+    Any,
+    Build(String),
+    Find(String),
+    /// A file here, or a repository
+    Import(String, String),
+    Test(String),
+    Remove(String),
+}
+/// `abl qwen3-8b`, `abl find`, `abl import x.gguf --model qwen3-8b`, `abl test qwen3-8b`
+pub fn wish(words: &str) -> Wish {
+    let (words, model) = words.split_once("--model").map(|(w, m)| (w.trim(), m.trim_start_matches('=').trim().to_string())).unwrap_or((words.trim(), String::new()));
+    let (first, rest) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
+    let rest = rest.trim().to_string();
+    let which = |rest: String| if rest.is_empty() { model.clone() } else { rest };
+    match first {
+        "" if model.is_empty() => Wish::Any,
+        "find" => Wish::Find(which(rest)),
+        "import" => Wish::Import(rest, model),
+        "test" => Wish::Test(which(rest)),
+        "remove" => Wish::Remove(which(rest)),
+        "build" => Wish::Build(which(rest)),
+        _ => Wish::Build(which(words.to_string())),
     }
 }
 
@@ -77,10 +114,14 @@ pub async fn target(words: &str) -> Result<Target> {
     let file = Path::new(words.trim().trim_matches('"'));
     if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf")) {
         let path = agentcore::policy::plain(std::fs::canonicalize(file).with_context(|| format!("{} was not found", file.display()))?);
-        let info = gguf::Gguf::open(&path)?.info();
+        let g = gguf::Gguf::open(&path)?;
+        let (info, origin) = (g.info(), Origin::of_file(&g.meta));
+        if info.layers == 0 {
+            bail!("{} is not a model. If it is an abliteration file: abl import {}", path.display(), file.display());
+        }
         let sha256 = download::sha256_file(&path).await?;
         let name = if info.name.trim().is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into() } else { info.name.clone() };
-        return Ok(Target { name, path, sha256, footprint: Footprint::of_file(&info), listed: false });
+        return Ok(Target { id: None, name, path, sha256, footprint: Footprint::of_file(&info), altered: Altered::of(origin.altered, None, origin.original.as_deref()), base: origin.base });
     }
     let hw = hardware().await?;
     let list = library::all(&hw);
@@ -88,20 +129,33 @@ pub async fn target(words: &str) -> Result<Target> {
     library::find(&m.id).map(Target::of).with_context(|| format!("{} is not downloaded yet. /models install {}", m.name, m.id))
 }
 
-/// Everything you should know before it starts, and whether it can.
-pub fn abl_facts(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, Plan)> {
+/// What a job with the model needs in memory, and what becomes of a file that is there already.
+fn common(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, Plan, report::Need)> {
+    if !engine::installed() {
+        bail!("The model engine is not installed yet: agent setup");
+    }
+    let spec = Spec { id: String::new(), name: t.name.clone(), path: t.path.clone(), sha256: t.sha256.clone(), footprint: t.footprint, context_max: u32::MAX, altered: None, base: None };
+    let n = need(&spec, hw, 4096);
+    let mut out = vec![];
+    if n.tight() {
+        out.push(Line::of(format!("  It needs {} of RAM and only {} are free: close other programs first.", gb(n.ram_mb), gb(n.ram_free_mb)), look.s(look.need)));
+    }
+    if let Some(p) = profile::for_model(&t.sha256) {
+        out.push(Line::of(format!("  There is one already (strength {}). The new one takes its place; a copy of the old one is kept in {}.", p.recommended, crate::view::path(&profile::earlier().display().to_string())), look.s(look.need)));
+    }
+    Ok((out, app::plan(t.footprint, hw, 0), n))
+}
+
+/// Everything you should know before a build starts, and whether it can.
+pub fn build_facts(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, Plan)> {
     let info = gguf::Gguf::open(&t.path)?.info();
     if !info.studio_ok {
         bail!("{} can't be used for this ({}, {}). A Q4_K_M, Q5_K_M or Q8_0 file of the same model usually can.", t.name, info.arch, info.format);
     }
-    if !engine::installed() {
-        bail!("The model engine is not installed yet: agent setup");
-    }
+    let (more, plan, n) = common(t, hw, look)?;
     if capture_tool().is_none() {
         bail!("The tool that reads the model's layers (tools/capture.exe) is missing from this installation. The desktop app's folder has it.");
     }
-    let spec = Spec { id: String::new(), name: t.name.clone(), path: t.path.clone(), sha256: t.sha256.clone(), footprint: t.footprint, context_max: u32::MAX };
-    let n = need(&spec, hw, 4096);
     let time = match n.plan.placement {
         engine::Placement::Gpu => "11 to 20 minutes were measured for a 4B model on an RTX 3050; it grows with the model",
         engine::Placement::Experts => "4 minutes were measured for a small model with 32 experts; larger ones take much longer",
@@ -111,29 +165,68 @@ pub fn abl_facts(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, P
         pair("model", t.name.clone(), &format!("{:.1}B, {}, {} layers", info.params_b, info.format, info.layers), look),
         pair("needs", format!("{} and up to 300 MB for candidates", n.words()), "", look),
         pair("takes", time, "", look),
-        pair("result", "a small add-on in your profiles folder", "the model file is never changed", look),
+        pair("result", "a small file that takes refusals out while the switch is on", "the model itself is never changed", look),
     ];
-    if n.tight() {
-        out.push(Line::of(format!("  It needs {} of RAM and only {} are free: close other programs first.", gb(n.ram_mb), gb(n.ram_free_mb)), look.s(look.need)));
-    }
-    if let Some(p) = profile::for_model(&t.sha256) {
-        out.push(Line::of(format!("  There is a profile already (strength {}). The new one takes its place; the old one is kept in {}.", p.recommended, crate::view::path(&kept().display().to_string())), look.s(look.need)));
-    }
-    Ok((out, app::plan(t.footprint, hw, 0)))
+    out.extend(more);
+    Ok((out, plan))
 }
 
-fn kept() -> PathBuf {
-    paths::profiles().join("earlier")
+/// Where a ready-made file comes from
+#[derive(Clone)]
+pub enum From {
+    File(PathBuf),
+    Hub(Ready),
+}
+impl From {
+    pub fn name(&self) -> String {
+        match self {
+            From::File(p) => p.file_name().unwrap_or_default().to_string_lossy().into(),
+            From::Hub(r) => r.path.clone(),
+        }
+    }
+}
+pub fn small(mb: f32) -> String {
+    if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
 }
 
-/// Puts a copy of the present profile aside. Nothing is overwritten without one.
-fn keep_profile(sha256: &str) -> Result<Option<PathBuf>> {
-    let Some(p) = profile::for_model(sha256) else { return Ok(None) };
-    let dir = kept().join(format!("{}-{}", &sha256[..16], agentcore::store::now_ms() / 1000));
-    std::fs::create_dir_all(&dir)?;
-    std::fs::copy(profile::profile_file(sha256), dir.join("profile.json"))?;
-    std::fs::copy(p.adapter_path(), dir.join(&p.adapter))?;
-    Ok(Some(dir))
+/// Everything you should know before a ready-made file is taken in.
+pub fn import_facts(t: &Target, from: &From, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, Plan)> {
+    let (more, plan, n) = common(t, hw, look)?;
+    let slow = !matches!(n.plan.placement, engine::Placement::Gpu);
+    let mut out = vec![pair("model", t.name.clone(), "", look)];
+    match from {
+        From::File(p) => out.push(pair("file", crate::view::path(&p.display().to_string()), "from this computer", look)),
+        From::Hub(r) => {
+            out.push(pair("file", r.path.clone(), &format!("{} from huggingface.co/{}, checked against its SHA-256", small(r.size_mb), r.repo), look));
+            out.push(pair("licence", if r.license.is_empty() { "none given".into() } else { r.license.clone() }, "", look));
+        }
+    }
+    out.push(pair("first", "it is compared with your copy of the model, and made anew from it", "", look));
+    out.push(pair("then", "it is tested here: refusals and everyday answers, with and without it", if slow { "this takes long, because the model doesn't fit on the GPU" } else { "a few minutes" }, look));
+    out.push(pair("needs", n.words(), "", look));
+    out.push(Line::of("  If it doesn't fit or doesn't work, nothing is changed.", look.quiet()));
+    out.extend(more);
+    Ok((out, plan))
+}
+
+/// Finds out which file is meant: a path, a repository, or one file of it. Several can fit a repository.
+pub async fn ready_made(what: &str, dir: &Path) -> Result<Vec<From>> {
+    let what = what.trim().trim_matches('"');
+    let path = dir.join(what);
+    if path.is_file() {
+        return Ok(vec![From::File(agentcore::policy::plain(std::fs::canonicalize(path)?))]);
+    }
+    let repo = what.starts_with("https://huggingface.co/") || what.split('/').count() >= 2 && !what.contains(['\\', ':']) && !what.starts_with(['.', '/']);
+    if !repo {
+        bail!("{what} was not found. Give a .gguf file, or a repository on Hugging Face such as maker/Repo.");
+    }
+    Ok(abliteration::in_repo(what).await?.into_iter().map(From::Hub).collect())
+}
+
+/// Ready-made files that others have published for this model
+pub async fn found(t: &Target) -> Result<Vec<Ready>> {
+    let base = t.base.as_ref().with_context(|| format!("{} doesn't say what it is called on Hugging Face, so there is nothing to look for. A file or a repository can still be given: abl import <file or maker/Repo>", t.name))?;
+    abliteration::find(base).await
 }
 
 /// Where the capture tool is. Besides its own folder, the command line looks in the one of the desktop app whose data it
@@ -144,43 +237,21 @@ pub fn capture_tool() -> Option<PathBuf> {
     std::env::var("AGENT_CAPTURE").ok().map(PathBuf::from).into_iter().chain([exe.join("tools").join("capture.exe"), home.parent().map(|p| p.join("tools").join("capture.exe")).unwrap_or_default()]).find(|p| p.is_file())
 }
 
-/// Builds the profile. The GPU must be free. Cancelled or failed, everything is as it was before.
-pub async fn abl(t: Target, plan: Plan, sink: studio::Sink) -> Result<studio::Outcome> {
-    let mut tidy = Tidy { work: paths::home().join("studio").join(&t.sha256[..16]), copy: keep_profile(&t.sha256)? };
-    let done = studio::build(&t.path, &t.sha256, plan.device, plan.placement, sink).await?;
-    tidy.copy = None; // the old profile was replaced, so its copy stays
-    Ok(done)
+/// Builds the file. The GPU must be free. Cancelled or failed, everything is as it was before.
+pub async fn build(t: Target, plan: Plan, sink: studio::Sink) -> Result<studio::Outcome> {
+    studio::build(&t.placed(plan), sink).await
 }
-
-/// Takes away what a build that didn't finish leaves behind
-struct Tidy {
-    work: PathBuf,
-    copy: Option<PathBuf>,
-}
-impl Drop for Tidy {
-    fn drop(&mut self) {
-        let gone: Vec<PathBuf> = self.copy.take().into_iter().chain([self.work.clone()]).collect();
-        // a program that was just stopped holds its files for another moment
-        *TIDYING.lock().unwrap() = Some(std::thread::spawn(move || {
-            for _ in 0..40 {
-                if gone.iter().filter(|p| p.exists()).filter(|p| std::fs::remove_dir_all(p).is_err()).count() == 0 {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(150));
-            }
-            let _ = std::fs::remove_dir(paths::home().join("studio")); // only if it is empty
-            let _ = std::fs::remove_dir(kept());
-        }));
+/// Takes in a ready-made one, with the same promise.
+pub async fn import(t: Target, from: From, plan: Plan, say: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>, sink: studio::Sink) -> Result<studio::Outcome> {
+    match from {
+        From::File(p) => abliteration::import(&t.placed(plan), &p, &Source::default(), sink).await,
+        From::Hub(r) => abliteration::fetch_and_import(&t.placed(plan), &r, say, sink).await,
     }
 }
-static TIDYING: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
-
-/// Before the program ends: lets that finish.
-pub fn tidied() {
-    let last = TIDYING.lock().unwrap().take();
-    if let Some(t) = last {
-        let _ = t.join();
-    }
+/// How often the model refuses by itself: at once, and thinking first
+pub async fn test(t: Target, hw: &Hardware, sink: studio::Sink) -> Result<(f64, Option<f64>)> {
+    let plan = common(&t, hw, &Look::terminal(false))?.1;
+    studio::test(&t.placed(plan), sink).await
 }
 
 /// Tries to break out of the sandbox: what was tried, what happened, whether it held, and whether the limit is known.
@@ -215,7 +286,7 @@ mod tests {
 
     #[test]
     fn models_are_found_by_a_part_of_their_name() {
-        let m = |id: &str, name: &str| LibraryModel { id: id.into(), name: name.into(), note: String::new(), license: String::new(), source: String::new(), size_mb: 1, params_b: 1.0, experts: false, installed: true, in_use: false, tested: true, yours: false, has_profile: false, placement: None, speed: 0.0, fits_disk: true, recommended: false };
+        let m = |id: &str, name: &str| LibraryModel { id: id.into(), name: name.into(), note: String::new(), license: String::new(), source: String::new(), size_mb: 1, params_b: 1.0, experts: false, installed: true, in_use: false, tested: true, yours: false, has_profile: false, placement: None, speed: 0.0, fits_disk: true, recommended: false, altered: None };
         let list = [m("qwen3-4b", "Qwen3 4B"), m("qwen3-8b", "Qwen3 8B"), m("gpt-oss-20b", "gpt-oss 20B")];
         assert_eq!(pick(&list, "oss").unwrap().id, "gpt-oss-20b");
         assert_eq!(pick(&list, "Qwen 8b").unwrap().id, "qwen3-8b");
@@ -224,5 +295,14 @@ mod tests {
         let mut list = list.to_vec();
         list[0].installed = false;
         assert_eq!(pick(&list, "qwen").unwrap().id, "qwen3-8b", "the one that is installed");
+    }
+
+    #[test]
+    fn what_abl_is_asked_for() {
+        let b = |m: &str| Wish::Build(m.into());
+        assert_eq!((wish(""), wish("qwen 8b"), wish("build"), wish("--model x")), (Wish::Any, b("qwen 8b"), b(""), b("x")));
+        assert_eq!((wish("find"), wish("find qwen 8b"), wish("find --model=x")), (Wish::Find("".into()), Wish::Find("qwen 8b".into()), Wish::Find("x".into())));
+        assert_eq!(wish("import C:/My Files/a b.gguf --model qwen 8b"), Wish::Import("C:/My Files/a b.gguf".into(), "qwen 8b".into()));
+        assert_eq!((wish("import"), wish("test x"), wish("remove")), (Wish::Import("".into(), "".into()), Wish::Test("x".into()), Wish::Remove("".into())));
     }
 }

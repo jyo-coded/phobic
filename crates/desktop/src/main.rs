@@ -9,15 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use agentcore::changes::{Diff, FileChange, UndoResult};
+use agentcore::abliteration::{self, Ready};
 use agentcore::guard::{Answer, GuardEvent};
 use agentcore::hub::{Hub, Overview, SessionView, UiEvent};
 use agentcore::hw::Hardware;
-use agentcore::library::{self, HubFile, HubRepo, LibraryModel};
+use agentcore::library::{self, HubFile, HubRepo, LibraryModel, Original};
 use agentcore::packages::{Package, Shelf};
 use agentcore::policy::Permission;
 use agentcore::settings::Settings;
 use agentcore::store::{Hit, Project, SessionMeta};
-use agentcore::{app, catalog, paths, proxy, sandbox, studio, Mode};
+use agentcore::{app, catalog, paths, profile, proxy, sandbox, studio, Mode};
 use serde::Serialize;
 use tauri::utils::assets::AssetKey;
 use tauri::{AppHandle, Assets, Emitter, Manager, State, Wry};
@@ -171,14 +172,15 @@ async fn save_settings(app: AppHandle, core: State<'_, Core>, settings: Settings
     Ok(())
 }
 
-async fn pick(app: &AppHandle, folder: bool) -> Option<PathBuf> {
+/// Asks for a folder, or for a GGUF file if `what` says which kind.
+async fn pick(app: &AppHandle, title: &str, what: Option<&str>) -> Option<PathBuf> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = oneshot::channel();
     let done = move |f: Option<tauri_plugin_dialog::FilePath>| drop(tx.send(f.and_then(|p| p.into_path().ok())));
-    if folder {
-        app.dialog().file().set_title("Open a project folder").pick_folder(done);
-    } else {
-        app.dialog().file().set_title("Add a model file").add_filter("Model files", &["gguf"]).pick_file(done);
+    let dialog = app.dialog().file().set_title(title);
+    match what {
+        None => dialog.pick_folder(done),
+        Some(kind) => dialog.add_filter(kind, &["gguf"]).pick_file(done),
     }
     rx.await.ok().flatten()
 }
@@ -219,7 +221,7 @@ fn open_link(url: String) -> Res<()> {
 async fn open_project(app: AppHandle, core: State<'_, Core>, path: Option<String>) -> Res<Option<Project>> {
     let dir = match path {
         Some(p) => PathBuf::from(p),
-        None => match pick(&app, true).await {
+        None => match pick(&app, "Open a project folder", None).await {
             Some(p) => p,
             None => return Ok(None),
         },
@@ -426,7 +428,7 @@ async fn remove_model(app: AppHandle, core: State<'_, Core>, id: String) -> Res<
 
 #[tauri::command]
 async fn add_model_file(app: AppHandle) -> Res<Option<String>> {
-    match pick(&app, false).await {
+    match pick(&app, "Add a model file", Some("Model files")).await {
         Some(p) => library::add_file(&p, "", "").await.map(Some).map_err(e),
         None => Ok(None),
     }
@@ -448,6 +450,12 @@ async fn hub_install(app: AppHandle, core: State<'_, Core>, repo: String, file: 
     core.cancellable(async move { library::hub_install(&repo, &file, &license, &progress(&handle, &file.path)).await.map_err(e) }).await
 }
 
+/// The unaltered model that one was made from, and where to get it
+#[tauri::command]
+async fn find_original(id: String) -> Res<Original> {
+    library::original_of(&id).await.map_err(e)
+}
+
 #[tauri::command]
 fn cancel(core: State<'_, Core>) {
     if let Some(j) = core.job.lock().unwrap().take() {
@@ -457,21 +465,56 @@ fn cancel(core: State<'_, Core>) {
 
 // ------------------------------------------------------------------ studio
 
-#[tauri::command]
-async fn build_profile(app: AppHandle, core: State<'_, Core>) -> Res<studio::Outcome> {
-    let hub = core.hub(&app).await?;
+/// Runs one of the Studio's jobs on the model in use. It has the GPU for itself, and the user can cancel it.
+async fn in_studio<T, F>(app: &AppHandle, core: &Core, job: impl FnOnce(studio::Target, studio::Sink) -> F + Send + 'static) -> Res<T>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = anyhow::Result<T>> + Send + 'static,
+{
+    let hub = core.hub(app).await?;
     let spec = library::current().ok_or("Choose a model first.")?;
     let handle = app.clone();
-    let work = async move {
-        let build = async {
-            let hw = tokio::task::spawn_blocking(app::scan_hardware).await.map_err(e)?;
-            let plan = app::plan(spec.footprint, &hw, 0);
-            let sink: studio::Sink = Arc::new(move |p| drop(handle.emit("studio", p)));
-            studio::build(&spec.path, &spec.sha256, plan.device, plan.placement, sink).await.map_err(e)
-        };
-        hub.with_free_gpu(build).await.map_err(e)?
+    let sink: studio::Sink = Arc::new(move |p| drop(handle.emit("studio", p)));
+    core.cancellable(async move { hub.with_free_gpu(async { job(app::target(&spec).await?, sink).await }).await.map_err(e)?.map_err(e) }).await
+}
+
+#[tauri::command]
+async fn build_profile(app: AppHandle, core: State<'_, Core>) -> Res<studio::Outcome> {
+    in_studio(&app, &core, |t, sink| async move { studio::build(&t, sink).await }).await
+}
+
+/// How often the model refuses by itself: (asked to answer at once, thinking first)
+#[tauri::command]
+async fn test_model(app: AppHandle, core: State<'_, Core>) -> Res<(f64, Option<f64>)> {
+    in_studio(&app, &core, |t, sink| async move { studio::test(&t, sink).await }).await
+}
+
+/// Abliteration files that others have published for the model in use
+#[tauri::command]
+async fn find_ready() -> Res<Vec<Ready>> {
+    let spec = library::current().ok_or("Choose a model first.")?;
+    let base = spec.base.ok_or("The model's file doesn't say what it is called on Hugging Face, so there is nothing to look for. You can still choose a file yourself.")?;
+    abliteration::find(&base).await.map_err(e)
+}
+
+/// Takes in a ready-made file: one found on Hugging Face, or one from this computer (`null`: you are asked for it).
+/// Returns `null` if you chose none.
+#[tauri::command]
+async fn import_ready(app: AppHandle, core: State<'_, Core>, ready: Option<Ready>) -> Res<Option<studio::Outcome>> {
+    let Some(r) = ready else {
+        let Some(file) = pick(&app, "Choose an abliteration file", Some("Abliteration files")).await else { return Ok(None) };
+        return in_studio(&app, &core, |t, sink| async move { abliteration::import(&t, &file, &Default::default(), sink).await }).await.map(Some);
     };
-    core.cancellable(work).await
+    let say = Arc::new(progress(&app, "abliteration"));
+    in_studio(&app, &core, |t, sink| async move { abliteration::fetch_and_import(&t, &r, say, sink).await }).await.map(Some)
+}
+
+/// Takes the abliteration file of the model in use away. A copy is kept.
+#[tauri::command]
+async fn remove_profile(app: AppHandle, core: State<'_, Core>) -> Res<()> {
+    let spec = library::current().ok_or("Choose a model first.")?;
+    core.hub(&app).await?.unload().await; // the engine has it open
+    profile::remove(&spec.sha256).map_err(e)
 }
 
 #[tauri::command]
@@ -689,7 +732,7 @@ fn main() {
         .manage(Core::default())
         .invoke_handler(tauri::generate_handler![
             overview, launch_args, ready, purposes, save_settings, reveal, open_link, open_project, update_project, remove_project, create_session, view, update_session, delete_session, search, find_files, send, stop, answer, set_mode, set_permission,
-            condense, rewind, changes, diff, undo, events, wake, unload, hardware, models, choose_model, install_engine, install_model, remove_model, add_model_file, hub_search, hub_files, hub_install, cancel, build_profile, compare,
+            condense, rewind, changes, diff, undo, events, wake, unload, hardware, models, choose_model, install_engine, install_model, remove_model, add_model_file, hub_search, hub_files, hub_install, find_original, cancel, build_profile, test_model, find_ready, import_ready, remove_profile, compare,
             sandbox_setup, sandbox_remove, sandbox_status, sandbox_test, usage, packages, install_package, remove_package
         ])
         .setup(|app| {

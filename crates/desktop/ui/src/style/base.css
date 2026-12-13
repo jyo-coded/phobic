@@ -192,6 +192,7 @@ input.field:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 34
 .menu button .tick { margin-left: auto; color: var(--ink-2); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
 .menu .label { padding: 6px 9px 3px; color: var(--ink-3); font-size: 12px; }
+.menu .label.say { padding: 7px 10px 8px; color: var(--ink-2); font-size: 12.5px; line-height: 1.5; text-wrap: pretty; }
 
 .veil { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.32); display: grid; justify-items: center; align-items: start; padding-top: 13vh; animation: show var(--fast); }
 .dialog { width: min(440px, calc(100vw - 40px)); border-radius: max(10px, var(--r2)); background: var(--lifted); border: 1px solid var(--line-2); box-shadow: var(--shadow-menu); padding: 20px 22px 18px; animation: rise var(--calm) var(--ease); }

@@ -24,8 +24,9 @@ use crate::library::{self, Spec};
 use crate::policy::Permission;
 use crate::profile::{self, Profile};
 use crate::proxy::{self, Proxy};
+use crate::refusals::Altered;
 use crate::settings::Settings;
-use crate::store::{Item, ItemBody, Level, Project, SessionMeta, Store, ToolState};
+use crate::store::{Item, ItemBody, Level, Offer, Project, SessionMeta, Store, ToolState};
 use crate::tools::{self, Tools};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -244,7 +245,7 @@ impl Hub {
     pub async fn overview(&self) -> Result<Overview> {
         let live = self.0.live.lock().await;
         Ok(Overview {
-            status: app::status(),
+            status: app::Status { altered: self.altered(), ..app::status() },
             settings: Settings::load(),
             projects: self.0.store.projects()?,
             sessions: self.0.store.sessions()?,
@@ -302,10 +303,8 @@ impl Hub {
         }
     }
 
-    /// Loads the chosen model unless it is loaded already. Also called when you start typing, so it is often ready
-    /// by the time you press Enter.
-    pub async fn ensure_engine(&self) -> Result<Arc<Engine>> {
-        self.touch();
+    /// The settings, with what was chosen for this run only.
+    fn settings(&self) -> Settings {
         let mut s = Settings::load();
         if let Some((url, context)) = self.0.instead.lock().unwrap().clone() {
             s.context = if context > 0 { context } else { s.context };
@@ -313,6 +312,28 @@ impl Hub {
                 (s.engine_url, s.engine_model) = (url, String::new());
             }
         }
+        s
+    }
+
+    /// Set if the model that answers came without (most of) its refusals. The guard is as strict with it as with refusals
+    /// switched off, and the interfaces say so instead of showing a switch.
+    pub fn altered(&self) -> Option<Altered> {
+        let s = self.settings();
+        if s.engine_url.trim().is_empty() {
+            return library::current().and_then(|m| m.altered);
+        }
+        // another engine may offer several models; once it is connected, the one in use is known
+        match self.engine_state() {
+            EngineState::Ready { model, external: true, .. } => app::altered_outside(&model),
+            _ => app::altered_outside(&s.engine_model),
+        }
+    }
+
+    /// Loads the chosen model unless it is loaded already. Also called when you start typing, so it is often ready
+    /// by the time you press Enter.
+    pub async fn ensure_engine(&self) -> Result<Arc<Engine>> {
+        self.touch();
+        let s = self.settings();
         let mut slot = self.0.engine.lock().await;
         let external = !s.engine_url.trim().is_empty();
         let spec = if external { None } else { Some(library::current().context("Choose a model first.")?) };
@@ -355,6 +376,9 @@ impl Hub {
     pub async fn with_free_gpu<T>(&self, work: impl std::future::Future<Output = T>) -> Result<T> {
         let _turn = self.0.turn.try_lock().ok().context("A session is working. Wait for it or stop it first.")?;
         self.unload().await;
+        if crate::engine::loaded_elsewhere() {
+            bail!("Another window of this app has a model loaded, and this needs the GPU for itself. Close it or unload the model there first.");
+        }
         Ok(work.await)
     }
 
@@ -362,11 +386,17 @@ impl Hub {
     pub async fn compare(&self, question: &str, strength: Option<f32>) -> Result<(String, String)> {
         let _turn = self.0.turn.try_lock().ok().context("A session is working. Wait for it or stop it first.")?;
         let engine = self.ensure_engine().await?;
-        let p = library::current().as_ref().and_then(current_profile).filter(|_| engine.has_profile).context("This model has no refusal profile yet.")?;
+        let p = library::current().as_ref().and_then(current_profile).filter(|_| engine.has_profile).context("This model has no abliteration file yet, so there is nothing to compare.")?;
         let messages = [serde_json::json!({"role": "user", "content": question})];
         let ask = |scale: f32| {
             let (engine, messages) = (engine.clone(), messages.clone());
-            async move { engine.complete(&messages, &[(0, scale)], 220, None).await.map(|r| r["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()) }
+            async move {
+                // room to think first, for a model that does; an answer that didn't get finished is better than none
+                let r = engine.complete(&messages, &[(0, scale)], 700, serde_json::json!({"thinking_budget_tokens": 400})).await?;
+                let m = &r["choices"][0]["message"];
+                let text = |k: &str| m[k].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+                anyhow::Ok(text("content").or_else(|| text("reasoning_content")).unwrap_or_default())
+            }
         };
         Ok((ask(0.0).await?, ask(strength.unwrap_or(p.recommended)).await?))
     }
@@ -443,7 +473,7 @@ impl Hub {
         guard.configure(|p| {
             p.contained = containment.enforced();
             p.permission = meta.permission;
-            p.unrestricted = meta.mode.is_unrestricted();
+            p.unrestricted = meta.mode.is_unrestricted() || self.altered().is_some();
         });
         let live = Arc::new(Live { id: id.into(), project, files, guard, containment, agent: Default::default(), inbox: Default::default(), run: Default::default(), state: Default::default(), recorder: Default::default() });
         // another call may have opened it in the meantime: keep the first
@@ -545,13 +575,17 @@ impl Hub {
                 bail!("The refusal switch needs the built-in engine. An external engine is connected.");
             }
             let spec = library::current().context("Choose a model first.")?;
-            let p = current_profile(&spec).context("This model has no refusal profile yet. Build one in the Studio.")?;
+            let p = current_profile(&spec).with_context(|| match &spec.altered {
+                Some(a) => format!("There is nothing to switch. {}", a.about),
+                None => "This model has no abliteration file yet. Build one in the Studio, or use a ready-made one.".into(),
+            })?;
             Mode::Unrestricted((strength.unwrap_or(p.recommended).clamp(0.125, 2.0) * 8.0).round() / 8.0)
         } else {
             Mode::Original
         };
         let live = self.live(id).await?;
-        live.guard.configure(|p| p.unrestricted = mode.is_unrestricted());
+        let altered = self.altered().is_some();
+        live.guard.configure(|p| p.unrestricted = mode.is_unrestricted() || altered);
         self.update_session(id, |m| m.mode = mode).await?;
         // While you type the next message, let the engine read the conversation in the new mode: with one cache it
         // would otherwise have to do that after you press Enter.
@@ -661,6 +695,9 @@ impl Hub {
         let engine = self.ensure_engine().await?;
         self.set_state(live, RunState::Working);
         let meta = self.0.store.session(&live.id)?;
+        // decided anew for every turn, because the model may be another one than last time
+        let unrestricted = meta.mode.is_unrestricted() || self.altered().is_some();
+        live.guard.configure(|p| p.unrestricted = unrestricted);
         let settings = Settings::load();
         let project = self.0.store.project(live.project.id)?;
         let mut slot = live.agent.lock().await;
@@ -966,6 +1003,8 @@ impl Hub {
             }
             AgentEvent::Notice { level, text, offer } => {
                 self.close_text(live);
+                // switching refusals off is no offer for a model that came without them
+                let offer = offer.filter(|o| *o != Offer::RetryUnrestricted || self.altered().is_none() || library::current().as_ref().and_then(current_profile).is_some());
                 self.add(live, ItemBody::Notice { level, text, offer });
             }
             AgentEvent::Prompt(p) => {

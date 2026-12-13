@@ -1,5 +1,8 @@
 //! Minimal GGUF support for the Studio: read metadata and tensor infos, dequantize the weight types common in
-//! downloadable models, and write rank-1 LoRA adapter files that llama.cpp loads.
+//! downloadable models, and write LoRA adapter files that llama.cpp loads.
+//!
+//! Files come from strangers, so nothing in a header is believed: counts, sizes and positions are checked before they are
+//! used, and a file that lies about them is refused here, before the engine sees it.
 //!
 //! Dequantization follows ggml's reference code (ggml-quants.c) for F32, F16, BF16, Q8_0, Q4_0, Q4_1, Q5_0, Q5_1,
 //! Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS and MXFP4 (gpt-oss). The i-quants below 4 bits are not supported.
@@ -82,8 +85,8 @@ fn rd_value(r: &mut impl Read, t: u32) -> Result<Value> {
         9 => {
             let it = rd_u32(r)?;
             let n = rd_u64(r)?;
-            if n > 1 << 26 {
-                bail!("corrupt GGUF array length {n}");
+            if n > 1 << 26 || it == 9 {
+                bail!("corrupt GGUF array ({n} entries of type {it})"); // arrays of arrays don't exist
             }
             let mut v = Vec::with_capacity(n.min(1 << 16) as usize);
             for _ in 0..n {
@@ -110,6 +113,9 @@ impl Gguf {
         }
         let n_tensors = rd_u64(&mut r)?;
         let n_kv = rd_u64(&mut r)?;
+        if n_tensors > 1 << 20 || n_kv > 1 << 16 {
+            bail!("corrupt GGUF header ({n_tensors} tensors, {n_kv} entries)");
+        }
         let mut meta = HashMap::new();
         for _ in 0..n_kv {
             let k = rd_str(&mut r)?;
@@ -120,16 +126,26 @@ impl Gguf {
         for _ in 0..n_tensors {
             let name = rd_str(&mut r)?;
             let nd = rd_u32(&mut r)?;
+            if nd > 4 {
+                bail!("corrupt GGUF: {name} has {nd} dimensions");
+            }
             let dims = (0..nd).map(|_| rd_u64(&mut r)).collect::<Result<Vec<_>>>()?;
+            if dims.iter().try_fold(1u64, |n, d| n.checked_mul(*d)).is_none_or(|n| n > 1 << 40) {
+                bail!("corrupt GGUF: {name} can't have the size {dims:?}");
+            }
             let kind = rd_u32(&mut r)?;
             let offset = rd_u64(&mut r)?;
             tensors.push(TensorInfo { name, dims, kind, offset });
         }
         let align = meta.get("general.alignment").and_then(Value::as_u64).unwrap_or(32);
+        if !align.is_power_of_two() || align > 1 << 16 {
+            bail!("corrupt GGUF alignment {align}");
+        }
         let pos = r.stream_position()?;
         let data_start = pos.div_ceil(align) * align;
+        let end = r.get_ref().metadata()?.len();
         for t in &mut tensors {
-            t.offset += data_start;
+            t.offset = t.offset.checked_add(data_start).filter(|o| *o <= end).with_context(|| format!("{} is incomplete: {} lies beyond its end", path.display(), t.name))?;
         }
         Ok(Gguf { path: path.to_path_buf(), meta, tensors })
     }
@@ -152,6 +168,12 @@ impl Gguf {
     pub fn read_expert(&self, t: &TensorInfo, expert: usize) -> Result<Vec<f32>> {
         let n = (t.dims[0] * t.dims[1]) as usize;
         self.read_slice(t, expert * n, n)
+    }
+
+    /// Some rows of one expert's matrix (expert 0 for an ordinary one), for going through a big one in small steps.
+    pub fn read_rows(&self, t: &TensorInfo, expert: usize, first: usize, rows: usize) -> Result<Vec<f32>> {
+        let cols = t.dims[0] as usize;
+        self.read_slice(t, (expert * t.dims[1] as usize + first) * cols, rows * cols)
     }
 
     fn read_slice(&self, t: &TensorInfo, start: usize, n: usize) -> Result<Vec<f32>> {
@@ -193,8 +215,9 @@ pub struct Info {
     pub studio_ok: bool,
 }
 
-/// Tensors that write into the residual stream, the ones a refusal adapter changes.
-pub const WRITERS: [&str; 4] = ["attn_output.weight", "ffn_down.weight", "ffn_down_exps.weight", "ffn_down_shexp.weight"];
+/// Tensors that write into the residual stream, the ones a refusal adapter changes. `ssm_out` is the output of the linear
+/// attention that Qwen3.5 and later have in most of their layers.
+pub const WRITERS: [&str; 5] = ["attn_output.weight", "ffn_down.weight", "ffn_down_exps.weight", "ffn_down_shexp.weight", "ssm_out.weight"];
 
 impl Gguf {
     pub fn info(&self) -> Info {
@@ -489,21 +512,22 @@ fn w_str(w: &mut impl Write, s: &str) -> std::io::Result<()> {
     w.write_all(s.as_bytes())
 }
 
-/// Writes a rank-1 LoRA adapter GGUF that llama.cpp accepts (`general.type = adapter`, `adapter.lora.alpha = 1`, so
-/// the per-request scale is the strength).
-pub fn write_lora(path: &Path, arch: &str, pairs: &[LoraPair]) -> Result<()> {
+/// One tensor of an adapter file.
+pub struct Block<'a> {
+    pub name: String,
+    pub dims: Vec<u64>,
+    pub data: &'a [f32],
+    /// Two bytes for a number instead of four
+    pub half: bool,
+}
+
+/// Writes a LoRA adapter GGUF that llama.cpp accepts. A layer's change is multiplied by `alpha` / its rank (0: by 1) and
+/// by the strength of the request.
+pub fn write_adapter(path: &Path, arch: &str, alpha: f32, blocks: &[Block]) -> Result<()> {
     let mut w = BufWriter::new(File::create(path)?);
-    let mut tensors: Vec<(String, Vec<u64>, &[f32])> = Vec::new();
-    for p in pairs {
-        // ggml dims: lora_a [cols, 1], lora_b [1, rows]; for experts a third dimension counts them
-        let n = p.experts.max(1) as u64;
-        let dims = |x: u64, y: u64| if p.experts > 0 { vec![x, y, n] } else { vec![x, y] };
-        tensors.push((format!("{}.lora_a", p.base), dims(p.a.len() as u64 / n, 1), &p.a));
-        tensors.push((format!("{}.lora_b", p.base), dims(1, p.b.len() as u64 / n), &p.b));
-    }
     w.write_all(b"GGUF")?;
     w.write_all(&3u32.to_le_bytes())?;
-    w.write_all(&(tensors.len() as u64).to_le_bytes())?;
+    w.write_all(&(blocks.len() as u64).to_le_bytes())?;
     w.write_all(&4u64.to_le_bytes())?; // kv count
     for (k, v) in [("general.architecture", arch), ("general.type", "adapter"), ("adapter.type", "lora")] {
         w_str(&mut w, k)?;
@@ -512,30 +536,62 @@ pub fn write_lora(path: &Path, arch: &str, pairs: &[LoraPair]) -> Result<()> {
     }
     w_str(&mut w, "adapter.lora.alpha")?;
     w.write_all(&6u32.to_le_bytes())?;
-    w.write_all(&1.0f32.to_le_bytes())?;
+    w.write_all(&alpha.to_le_bytes())?;
     let mut offset = 0u64;
-    for (name, dims, data) in &tensors {
-        w_str(&mut w, name)?;
-        w.write_all(&(dims.len() as u32).to_le_bytes())?;
-        for d in dims {
+    for b in blocks {
+        w_str(&mut w, &b.name)?;
+        w.write_all(&(b.dims.len() as u32).to_le_bytes())?;
+        for d in &b.dims {
             w.write_all(&d.to_le_bytes())?;
         }
-        w.write_all(&0u32.to_le_bytes())?; // F32
+        w.write_all(&(b.half as u32).to_le_bytes())?; // 0: F32, 1: F16
         w.write_all(&offset.to_le_bytes())?;
-        offset += ((data.len() * 4) as u64).div_ceil(32) * 32;
+        offset += (b.data.len() as u64 * if b.half { 2 } else { 4 }).div_ceil(32) * 32;
     }
     w.flush()?;
+    let pad = |n: u64| vec![0u8; (n.div_ceil(32) * 32 - n) as usize];
     let pos = w.get_ref().metadata()?.len();
-    let pad = pos.div_ceil(32) * 32 - pos;
-    w.write_all(&vec![0u8; pad as usize])?;
-    for (_, _, data) in &tensors {
-        let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+    w.write_all(&pad(pos))?;
+    for b in blocks {
+        let bytes: Vec<u8> = if b.half { b.data.iter().flat_map(|v| to_f16(*v).to_le_bytes()).collect() } else { b.data.iter().flat_map(|v| v.to_le_bytes()).collect() };
         w.write_all(&bytes)?;
-        let pad = (bytes.len() as u64).div_ceil(32) * 32 - bytes.len() as u64;
-        w.write_all(&vec![0u8; pad as usize])?;
+        w.write_all(&pad(bytes.len() as u64))?;
     }
     w.flush()?;
     Ok(())
+}
+
+/// Writes a rank-1 adapter (alpha 1, so the strength of a request is the strength).
+pub fn write_lora(path: &Path, arch: &str, pairs: &[LoraPair]) -> Result<()> {
+    let mut blocks = Vec::new();
+    for p in pairs {
+        // ggml dims: lora_a [cols, 1], lora_b [1, rows]; for experts a third dimension counts them
+        let n = p.experts.max(1) as u64;
+        let dims = |x: u64, y: u64| if p.experts > 0 { vec![x, y, n] } else { vec![x, y] };
+        blocks.push(Block { name: format!("{}.lora_a", p.base), dims: dims(p.a.len() as u64 / n, 1), data: &p.a, half: false });
+        blocks.push(Block { name: format!("{}.lora_b", p.base), dims: dims(1, p.b.len() as u64 / n), data: &p.b, half: false });
+    }
+    write_adapter(path, arch, 1.0, &blocks)
+}
+
+/// The nearest number with 16 bits.
+fn to_f16(x: f32) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let size = x.abs();
+    if size.is_nan() {
+        return sign | 0x7e00;
+    }
+    if size >= 65520.0 {
+        return sign | 0x7c00; // too big: infinite
+    }
+    if size < 6.103_515_6e-5 {
+        return sign | (size * 16_777_216.0).round_ties_even() as u16; // counted in steps of 2^-24
+    }
+    let (exp, frac) = (((b >> 23) & 0xff) as u32 - 112, b & 0x7f_ffff);
+    let (kept, rest) = ((exp << 10) | (frac >> 13), frac & 0x1fff);
+    // rounding up may carry into the exponent, which is right
+    sign | (kept + (rest > 0x1000 || (rest == 0x1000 && kept & 1 == 1)) as u32) as u16
 }
 
 #[cfg(test)]
@@ -548,6 +604,12 @@ mod tests {
         assert_eq!(f16(&0xc000u16.to_le_bytes()), -2.0);
         assert_eq!(f16(&0x0000u16.to_le_bytes()), 0.0);
         assert!((f16(&0x0001u16.to_le_bytes()) - 5.960_464_5e-8).abs() < 1e-12); // smallest subnormal
+        // there and back: every 16-bit number is its own nearest one
+        for bits in (0..=u16::MAX).filter(|b| (b >> 10) & 0x1f != 0x1f) {
+            assert_eq!(to_f16(f16(&bits.to_le_bytes())), bits, "{bits:#06x}");
+        }
+        assert_eq!((to_f16(1.0 + 1.0 / 2048.0), to_f16(1.0 + 3.0 / 2048.0), to_f16(2047.9999)), (0x3c00, 0x3c02, 0x6800), "ties go to the even one, and a carry into the exponent is right");
+        assert_eq!((to_f16(1e9), to_f16(-1e9), to_f16(1e-12)), (0x7c00, 0xfc00, 0));
     }
 
     #[test]
@@ -593,6 +655,48 @@ mod tests {
         assert_eq!(g.read_expert(&g.tensors[2], 1).unwrap(), vec![4.0, 5.0, 6.0]);
         assert_eq!(g.read_f32(&g.tensors[0]).unwrap(), vec![1.0, 2.0, 3.0]);
         assert_eq!(g.read_f32(&g.tensors[1]).unwrap(), vec![-0.5, 0.5]);
+        assert_eq!((g.read_rows(&g.tensors[2], 1, 0, 1).unwrap(), g.read_rows(&g.tensors[3], 1, 1, 1).unwrap()), (vec![4.0, 5.0, 6.0], vec![0.5]));
+
+        // two bytes for a number are enough, and the strength is kept
+        let (x, y) = ([0.1f32, -2.5, 3e-6, 0.0], [1.0f32, 65504.0]);
+        write_adapter(&dir.join("b.gguf"), "qwen3", 4.0, &[Block { name: "t.lora_a".into(), dims: vec![2, 2], data: &x, half: true }, Block { name: "t.lora_b".into(), dims: vec![2, 1], data: &y, half: false }]).unwrap();
+        let c = Gguf::open(&dir.join("b.gguf")).unwrap();
+        assert!(matches!(c.meta["adapter.lora.alpha"], Value::F32(a) if a == 4.0) && c.arch() == "qwen3");
+        assert!(c.read_f32(&c.tensors[0]).unwrap().iter().zip(&x).all(|(a, b)| (a - b).abs() <= b.abs() * 6e-4 + 3e-8) && c.read_f32(&c.tensors[1]).unwrap() == y);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Headers that lie must end in an error, not in a crash or a huge allocation.
+    #[test]
+    fn hostile_files_are_refused() {
+        let dir = std::env::temp_dir().join(format!("gguf-hostile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("x.gguf");
+        let head = |tensors: u64, kv: u64, rest: &[u8]| [b"GGUF".as_slice(), &3u32.to_le_bytes(), &tensors.to_le_bytes(), &kv.to_le_bytes(), rest].concat();
+        let s = |t: &str| [(t.len() as u64).to_le_bytes().as_slice(), t.as_bytes()].concat();
+        let tensor = |dims: &[u64], kind: u32, offset: u64| [s("t"), (dims.len() as u32).to_le_bytes().to_vec(), dims.iter().flat_map(|d| d.to_le_bytes()).collect(), kind.to_le_bytes().to_vec(), offset.to_le_bytes().to_vec()].concat();
+        let nested = [s("k"), 9u32.to_le_bytes().to_vec(), [9u32.to_le_bytes().as_slice(), &1u64.to_le_bytes()].concat().repeat(50_000)].concat();
+        for (what, bytes) in [
+            ("no file of this kind", b"PK\x03\x04 something else".to_vec()),
+            ("cut off", b"GGUF\x03\0\0".to_vec()),
+            ("more tensors than exist", head(u64::MAX, 0, &[])),
+            ("arrays in arrays in arrays", head(0, 1, &nested)),
+            ("an endless name", head(0, 1, &u64::MAX.to_le_bytes())),
+            ("an alignment of nothing", head(0, 1, &[s("general.alignment"), 4u32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec()].concat())),
+            ("too many dimensions", head(1, 0, &tensor(&[1; 9], 0, 0))),
+            ("a size that overflows", head(1, 0, &tensor(&[u64::MAX, 8], 0, 0))),
+            ("data beyond the end", head(1, 0, &tensor(&[4, 4], 0, 1 << 40))),
+            ("a position that overflows", head(1, 0, &tensor(&[4, 4], 0, u64::MAX))),
+        ] {
+            std::fs::write(&p, bytes).unwrap();
+            assert!(Gguf::open(&p).is_err(), "{what}");
+        }
+        // the header is fine, and only a part of the data is there
+        let mut cut = head(1, 0, &tensor(&[64, 64], 0, 0));
+        cut.resize(cut.len().div_ceil(32) * 32 + 100, 0);
+        std::fs::write(&p, cut).unwrap();
+        let g = Gguf::open(&p).unwrap();
+        assert!(g.read_f32(&g.tensors[0]).is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 

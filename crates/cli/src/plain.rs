@@ -125,7 +125,7 @@ impl Term {
         let m = self.hub.set_mode(&self.id(), off, strength).await?;
         if !self.json {
             match m {
-                Mode::Original => self.out.ok("Refusals on: the model as its makers released it."),
+                Mode::Original => self.out.ok(report::refusals_on(self.hub.altered().as_ref(), app::status().profile.is_some())),
                 Mode::Unrestricted(s) => self.out.ok(format!("Refusals off, strength {s}. The protection stays on.")),
             }
         }
@@ -154,7 +154,10 @@ impl Term {
             "mode" => match (word, args) {
                 ("original", _) | (_, "on") => self.mode(false, None).await?,
                 ("unrestricted", "") | (_, "off") => self.mode(true, None).await?,
-                (_, "") => self.out.say(format!("{}. /mode on, off, strong, or a strength from 0.5 to 2", self.hub.view(&id).await?.meta.mode.label())),
+                (_, "") => match self.hub.altered().filter(|_| app::status().profile.is_none()) {
+                    Some(a) => self.out.say(report::refusals_on(Some(&a), false)),
+                    None => self.out.say(format!("{}. /mode on, off, strong, or a strength from 0.5 to 2", self.hub.view(&id).await?.meta.mode.label())),
+                },
                 (_, a) => self.mode(true, strength(Some(a))?).await?,
             },
             "new" => {

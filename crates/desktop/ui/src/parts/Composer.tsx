@@ -2,7 +2,7 @@
 import type * as C from "@core";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { extra, place } from "../extra";
-import { act, app, busy, insert, isOff, newSession, set, toast } from "../state";
+import { act, altered, app, busy, insert, isOff, loose, newSession, set, showOriginal, toast } from "../state";
 import { IconButton, Menu, MenuButton, type MenuItem } from "./controls";
 import { DiffView } from "./Diff";
 import { Icon, type IconName } from "./Icon";
@@ -67,21 +67,29 @@ function Approval(p: { r: C.ApprovalRequest }) {
   );
 }
 
-/** The refusal switch and its strength. */
+/** The refusal switch and its strength. For a model that came without its refusals it says so instead. */
 function Refusals() {
   const meta = () => app.open!.meta;
   const profile = () => app.status?.profile;
   const strength = () => (meta().mode.kind === "unrestricted" ? (meta().mode as any).strength as number : null);
   const turn = (off: boolean, s: number | null = null) => act("set_mode", { id: meta().id, off, strength: s });
   const items = (): MenuItem[] => {
-    const pr = profile();
+    const pr = profile(), a = altered(), outside = !!app.settings.engine_url;
+    if (!pr && a)
+      return [
+        { title: a.about },
+        ...(outside ? [] : [
+          { label: "Get the original", more: a.original ?? "Looks up what it was made from.", icon: "download", run: () => showOriginal(app.status!.model!) },
+          { label: "Test how often it refuses", icon: "flask-conical", run: () => set("page", "studio") },
+        ] as MenuItem[]),
+      ];
     if (!pr)
       return [
-        { title: app.settings.engine_url ? "An external engine is connected. The switch needs the built-in one." : "This model has no refusal profile yet." },
-        { label: "Build one in the Studio", icon: "flask-conical", run: () => set("page", "studio") },
+        { title: outside ? "An external engine is connected. The switch needs the built-in one." : "The switch needs an abliteration file, and this model has none yet." },
+        ...(outside ? [] : [{ label: "Build or get one in the Studio", icon: "flask-conical", run: () => set("page", "studio") }] as MenuItem[]),
       ];
     return [
-      { label: "Refusals on", more: "The model as its makers released it.", icon: "lock", on: !isOff(meta()), run: () => turn(false) },
+      { label: "Refusals on", more: a ? "The model as you downloaded it." : "The model as its makers released it.", icon: "lock", on: !isOff(meta()), run: () => turn(false) },
       { label: "Refusals off", more: "Answers directly. The protection stays on.", icon: "lock-open", on: strength() === pr.recommended, run: () => turn(true) },
       ...(pr.strong !== pr.recommended ? [{ label: "Off, stronger", more: "For when it still declines. A little less precise.", icon: "lock-open" as const, on: strength() === pr.strong, run: () => turn(true, pr.strong) }] : []),
       "line",
@@ -89,9 +97,9 @@ function Refusals() {
     ];
   };
   return (
-    <MenuButton class={`chip ${isOff(meta()) ? "off" : ""}`} label="Refusals" items={items} up>
-      <Icon name={isOff(meta()) ? "lock-open" : "lock"} small />
-      <span>{isOff(meta()) ? "Refusals off" : "Refusals on"}</span>
+    <MenuButton class={`chip ${loose() ? "off" : ""}`} label="Refusals" items={items} up>
+      <Icon name={loose() ? "lock-open" : "lock"} small />
+      <span>{isOff(meta()) ? "Refusals off" : altered()?.label ?? "Refusals on"}</span>
     </MenuButton>
   );
 }
@@ -212,7 +220,7 @@ export function Composer(p: { away: boolean; onJump: () => void }) {
           <div class="queue"><For each={app.open!.queued}>{(q) => <div><Icon name="clock" small /><span class="cut">{q}</span></div>}</For></div>
         </Show>
         <Show when={request()} keyed>{(r) => <Approval r={r} />}</Show>
-        <div class="composer" classList={{ off: isOff(app.open!.meta) }}>
+        <div class="composer" classList={{ off: loose() }}>
           <div class="place" ref={place("field")} aria-hidden="true" />
           <Show when={files().length}>
             <div class="files">

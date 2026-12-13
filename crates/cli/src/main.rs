@@ -38,7 +38,7 @@ fn main() {
     let code = runtime.block_on(start(args));
     // a key that is being waited for would hold up the end
     runtime.shutdown_background();
-    ops::tidied();
+    agentcore::studio::tidied();
     std::process::exit(code);
 }
 

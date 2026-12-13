@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use agentcore::guard::{Answer, ApprovalRequest};
 use agentcore::hub::{EngineState, Hub, RunState, SessionView, UiEvent};
 use agentcore::policy::{Permission, Verdict};
+use agentcore::refusals::Altered;
 use agentcore::settings::Settings;
 use agentcore::store::{Item, ItemBody, Project, SessionMeta, ToolState};
 use agentcore::{app as core_app, library, sandbox, Mode};
@@ -74,6 +75,8 @@ pub struct Job {
     pub total: u64,
     /// Counted in bytes, not in steps
     pub bytes: bool,
+    /// (which step it is at, how many there are)
+    pub step: (usize, usize),
     pub began: Instant,
     pub stop: tokio::task::AbortHandle,
 }
@@ -146,6 +149,8 @@ pub struct App {
     pub queued: Vec<String>,
     pub engine: EngineState,
     pub model: String,
+    /// It came without (most of) its refusals: there is nothing to switch, and the guard is as strict as with refusals off
+    pub altered: Option<Altered>,
     pub ready: bool,
     pub held: Option<bool>,
 
@@ -269,6 +274,7 @@ impl App {
             queued: vec![],
             engine: EngineState::Off,
             model: String::new(),
+            altered: None,
             ready: false,
             held: None,
             above: vec![],
@@ -447,9 +453,19 @@ impl App {
                 let external = !s.engine_url.trim().is_empty();
                 a.model = if external { if s.engine_model.is_empty() { "your own engine".into() } else { s.engine_model.clone() } } else { st.model_name.clone().unwrap_or_default() };
                 (a.ready, a.held, a.settings) = (st.ready, Some(held), s);
+                // which model another engine has shows when it is connected
+                if !external || !matches!(a.engine, EngineState::Ready { .. }) {
+                    a.came_without(st.altered);
+                }
                 a.dress();
             },
         );
+    }
+
+    /// The model in use came without (most of) its refusals, or not.
+    pub fn came_without(&mut self, x: Option<Altered>) {
+        self.mind.loose = x.is_some();
+        self.altered = x;
     }
 
     /// Earlier messages of this folder, from the history both apps share.
@@ -675,6 +691,9 @@ impl App {
         match &e {
             EngineState::Ready { model, seconds, context, placement, external, note, .. } => {
                 self.model = model.clone();
+                if *external {
+                    self.came_without(core_app::altered_outside(model));
+                }
                 let how = if *external { "connected".into() } else if *seconds < 0.05 { format!("shared with the app that is open, {context} tokens") } else { format!("ready in {seconds:.1} s, {}, {context} tokens", report::place(*placement)) };
                 self.say(Line::of("· ", look.dim()).add(format!("{model}: {how}"), look.dim()).wrap(self.width(), 2));
                 self.stepped = true;

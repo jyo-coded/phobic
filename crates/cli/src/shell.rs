@@ -15,7 +15,8 @@ use crate::tui::caps::Caps;
 use crate::tui::style::{self, Line, Style};
 use crate::tui::themes::{self, Look};
 use crate::view::{self, gb, head, pair};
-use crate::{brand, ops, report};
+use crate::ops::{self, From, Wish};
+use crate::{brand, report};
 
 #[derive(Clone, Copy)]
 pub struct Out {
@@ -200,7 +201,7 @@ async fn models(name: &str, first: &str, rest: &str, yes: bool, out: Out) -> Res
     let look = out.look;
     if first == "search" {
         for r in library::hub_search(rest).await? {
-            out.print(&[Line::of(format!("  {:<60} ", r.id), look.text()).add(format!("{:>9} downloads  {}{}", r.downloads, r.license, if r.gated { "  needs an account" } else { "" }), look.dim())]);
+            out.print(&[repo(&r, &look)]);
         }
         out.dim("Choose and download one with /models search inside a session: it shows the files and what fits.");
         return Ok(());
@@ -231,6 +232,22 @@ async fn models(name: &str, first: &str, rest: &str, yes: bool, out: Out) -> Res
             out.dim("Checking the file…");
             let id = library::add_file(std::path::Path::new(rest.trim_matches('"')), "", "").await?;
             out.ok(format!("Added as {id}. It stays where it is."));
+        }
+        "original" => {
+            let m = if rest.is_empty() { list.iter().find(|m| m.in_use).context("Choose a model first, or name one.")? } else { ops::pick(&list, rest)? };
+            let o = library::original_of(&m.id).await?;
+            out.print(&[head(&format!("{} was made from {}", m.name, o.name), &look)]);
+            if let Some(l) = o.listed.as_ref().and_then(|id| list.iter().find(|m| m.id == *id)) {
+                out.print(&[Line::of(format!("  {} is in the list of models: ", l.name), look.text()).add(format!("{} models install {}", brand::COMMAND, l.id), look.s(look.accent))]);
+            }
+            for r in &o.copies {
+                out.print(&[repo(r, &look)]);
+            }
+            if o.copies.is_empty() && o.listed.is_none() {
+                out.dim("Nobody offers a copy of it that this app can use.");
+            } else if !o.copies.is_empty() {
+                out.dim("Choose and download one with /models original inside a session: it shows the files and what fits.");
+            }
         }
         "load" | "unload" => bail!("The model is loaded while a session needs it. Inside one: /model {first}"),
         _ => {
@@ -270,44 +287,123 @@ async fn install(m: &LibraryModel, yes: bool, out: Out) -> Result<()> {
     app::install_model(&m.id, &*out.progress("model")).await
 }
 
+/// A repository in a list
+fn repo(r: &library::HubRepo, look: &Look) -> Line {
+    Line::of(format!("  {:<60} ", r.id), look.text()).add(format!("{:>9} downloads  {}{}", r.downloads, r.license, if r.gated { "  needs an account" } else { "" }), look.dim()).add(if r.altered { "  refusals removed" } else { "" }, look.s(look.ember))
+}
+
 async fn abl(words: &str, yes: bool, out: Out) -> Result<()> {
-    // how the command was called before
-    let words = words.trim_start_matches("--file").trim();
     let look = out.look;
-    out.print(&[head("Refusal profile", &look), Line::of("  Finds what makes the model refuse, and builds a small add-on that can switch it off.", look.quiet())]);
-    let t = ops::target(words).await?;
     let hw = ops::hardware().await?;
-    let (facts, plan) = ops::abl_facts(&t, &hw, &look)?;
+    // how the command was called before
+    let (facts, what, title) = match ops::wish(words.trim_start_matches("--file").trim()) {
+        Wish::Find(m) => {
+            let t = ops::target(&m).await?;
+            let list = ops::found(&t).await?;
+            if list.is_empty() {
+                out.say(format!("Nobody has published one for {} that can be used here. {} abl  builds one.", t.name, brand::COMMAND));
+            } else {
+                out.print(&[head(&format!("Ready-made for {}", t.name), &look)]);
+                out.print(&report::ready(&list, &look));
+                out.dim(format!("  {} abl import <maker/Repo>  compares one with your model, tests it, and uses it if it works", brand::COMMAND));
+            }
+            return Ok(());
+        }
+        Wish::Remove(m) => {
+            let t = ops::target(&m).await?;
+            let p = agentcore::profile::for_model(&t.sha256).with_context(|| format!("{} has no abliteration file.", t.name))?;
+            if !yes && !out.yes(&format!("Take the abliteration file of {} away?", t.name), false) {
+                bail!("Nothing was removed. --yes does it without a question.");
+            }
+            agentcore::profile::remove(&p.model_sha256)?;
+            out.ok(format!("Removed. A copy is kept in {}.", view::path(&agentcore::profile::earlier().display().to_string())));
+            return Ok(());
+        }
+        Wish::Test(m) => (vec![], Do::Test(ops::target(&m).await?), "How often does it refuse?"),
+        Wish::Import(file, m) => {
+            if file.is_empty() {
+                bail!("{0} abl import <file.gguf>  or  {0} abl import <maker/Repo>", brand::COMMAND);
+            }
+            let t = ops::target(&m).await?;
+            let all = ops::ready_made(&file, &std::env::current_dir()?).await?;
+            let [from] = &all[..] else {
+                out.print(&[head("It has several files", &look)]);
+                out.print(&report::ready(&all.iter().filter_map(|f| if let From::Hub(r) = f { Some(r.clone()) } else { None }).collect::<Vec<_>>(), &look));
+                bail!("Say which one: {} abl import <maker/Repo/file.gguf>", brand::COMMAND);
+            };
+            let (facts, plan) = ops::import_facts(&t, from, &hw, &look)?;
+            (facts, Do::Import(t, from.clone(), plan), "Use a ready-made abliteration file")
+        }
+        w => {
+            let t = ops::target(&if let Wish::Build(m) = w { m } else { String::new() }).await?;
+            let (facts, plan) = ops::build_facts(&t, &hw, &look)?;
+            (facts, Do::Build(t, plan), "Build an abliteration file")
+        }
+    };
+    out.print(&[head(title, &look)]);
     out.print(&facts);
-    if !yes && !out.yes("Start?", false) {
+    if !yes && !out.yes("Start?", matches!(what, Do::Test(_))) {
         bail!("Nothing was started. --yes starts without a question.");
     }
     if report::usage().1 > 0 {
         bail!("A model is loaded right now, by the desktop app or another session. Unload it there first (/model unload): this needs the GPU for itself.");
     }
-    let last = std::sync::Mutex::new(String::new());
+    let last = std::sync::Mutex::new(u32::MAX);
     let sink: agentcore::studio::Sink = Arc::new(move |p: agentcore::studio::Progress| {
         let mut l = last.lock().unwrap();
-        if *l != p.stage {
-            *l = p.stage.clone();
-            out.print(&[Line::of("▸ ", look.s(look.ember).bold()).add(p.stage.clone(), look.strong())]);
+        if *l != p.at {
+            *l = p.at;
+            out.print(&[Line::of("▸ ", look.s(look.ember).bold()).add(p.step(), look.strong())]);
         }
-        if !p.note.is_empty() && p.stage != "Writing candidate adapters" {
-            out.dim(format!("    {:>2}/{:<2}  {}", p.done, p.total, p.note));
+        if let Some(t) = measured(&p.note).filter(|_| !matches!(p.step(), "Writing candidates" | "Comparing it with the model")) {
+            out.dim(format!("    {t}"));
         }
     });
     out.dim("  Ctrl+C cancels it. Nothing changes until it is finished.");
-    let name = t.name.clone();
-    let work = ops::abl(t, plan, sink);
-    let o = tokio::select! {
-        r = work => r?,
+    let name = what.model().to_string();
+    let work = async {
+        Ok(match what {
+            Do::Build(t, plan) => Done::File(ops::build(t, plan, sink).await?),
+            Do::Import(t, from, plan) => Done::File(ops::import(t, from, plan, out.progress("file"), sink).await?),
+            Do::Test(t) => Done::Share(ops::test(t, &hw, sink).await?),
+        })
+    };
+    let done: Result<Done> = tokio::select! {
+        r = work => r,
         _ = tokio::signal::ctrl_c() => bail!("Cancelled. Everything is as it was."),
     };
-    let mut l = vec![Line::new(), head(&format!("{name}, built in {:.0} min", o.seconds / 60.0), &look)];
-    l.extend(report::profile(&o.profile, Some(o.base_refusal), &look));
-    l.push(Line::of(format!("  {} --unrestricted  starts with it, /mode switches it inside a session.", brand::COMMAND), look.quiet()));
+    let mut l = vec![Line::new()];
+    match done? {
+        Done::File(o) => {
+            l.push(head(&format!("{name}, ready after {:.0} min", (o.seconds / 60.0).max(1.0)), &look));
+            l.extend(report::profile(&o.profile, Some(o.base_refusal), &look));
+            l.push(Line::of(format!("  {} --unrestricted  starts with refusals off, /mode switches inside a session.", brand::COMMAND), look.quiet()));
+        }
+        Done::Share((at_once, thinking)) => l.push(report::refuses(&name, at_once, thinking, &look)),
+    }
     out.print(&l);
     Ok(())
+}
+/// A line for each thing that was measured, not for every question: "strength 1, question 48 of 48"
+fn measured(note: &str) -> Option<&str> {
+    let Some((what, n)) = note.split_once("question ") else { return Some(note).filter(|n| !n.is_empty()) };
+    let (done, all) = n.split_once(" of ")?;
+    Some(what.trim_end_matches([',', ' '])).filter(|w| done == all && !w.is_empty())
+}
+
+enum Do {
+    Build(ops::Target, app::Plan),
+    Import(ops::Target, From, app::Plan),
+    Test(ops::Target),
+}
+impl Do {
+    fn model(&self) -> &str {
+        match self { Do::Build(t, _) | Do::Import(t, _, _) | Do::Test(t) => &t.name }
+    }
+}
+enum Done {
+    File(agentcore::studio::Outcome),
+    Share((f64, Option<f64>)),
 }
 
 async fn engine_address(url: &str, model: &str, out: Out) -> Result<()> {
@@ -449,7 +545,7 @@ pub async fn setup(out: Out) -> Result<()> {
     out.ok(format!("{} is ready.", m.name));
     match app::status().profile {
         Some(p) => out.dim(format!("  It has a tested refusal switch (strength {}): /mode", p.recommended)),
-        None => out.dim("  No refusal profile yet. /abl builds one when you want it."),
+        None => out.dim("  Its refusals can't be switched off yet. /abl builds or finds what that needs, when you want it."),
     }
     out.print(&[Line::new(), Line::of(brand::COMMAND, look.s(look.accent).bold()).add("  in any folder starts it.", look.text()), Line::of("", Style::default())]);
     Ok(())

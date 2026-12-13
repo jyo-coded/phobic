@@ -1,5 +1,6 @@
 //! Reports: what the commands tell you. The same text inside a session and outside of one. Everything comes from the core.
 
+use agentcore::abliteration::Ready;
 use agentcore::app::{self, Footprint, Plan};
 use agentcore::engine::Placement;
 use agentcore::guard::GuardEvent;
@@ -7,6 +8,7 @@ use agentcore::hub::EngineState;
 use agentcore::hw::Hardware;
 use agentcore::library::{LibraryModel, Spec};
 use agentcore::profile::Profile;
+use agentcore::refusals::Altered;
 use agentcore::settings::Settings;
 use agentcore::{catalog, paths, sandbox};
 
@@ -16,6 +18,7 @@ use crate::tui::style::{Line, Style};
 use crate::tui::themes::{self, Look};
 use crate::view::{event, gb, head, pair, path};
 use crate::brand;
+use crate::ops::small;
 
 /// The same list for `/help` and `agent help`. `slash`: inside a session
 pub fn help(slash: bool, look: &Look) -> Vec<Line> {
@@ -72,10 +75,17 @@ pub fn help_for(c: &Command, look: &Look) -> Vec<Line> {
         out.push(Line::of(format!("  outside of a session: {} {} {}", brand::COMMAND, c.name, c.args), look.dim()));
     }
     for t in match c.name {
-        "abl" => &["Finds the direction in the model that leads to refusals and stores it as a small add-on with a strength.",
-            "The same method as Heretic (directional ablation), in our own program: Heretic itself is not needed and not included.",
-            "The model file is never changed. /mode switches the add-on per session, /compare shows the difference."][..],
-        "mode" => &["on: the model as its makers released it. off: answers directly, with the profile's recommended strength.", "strong, or a number from 0.5 to 2: for when it still declines. Too much makes it less precise.", "The guard, the sandbox and the proxy work the same in every mode."][..],
+        "abl" => &["An abliteration file takes out the direction in a model that leads to refusals, for as long as the switch is on.",
+            "The model itself is never changed. /mode switches per session, /compare shows the difference.",
+            "abl <model>            builds one here, with the method Heretic uses (directional ablation), in our own program",
+            "abl find               looks for a ready-made one on Hugging Face",
+            "abl import <file>      uses one from this computer, or maker/Repo from Hugging Face. It is compared with your",
+            "                       copy of the model, made anew from it, and tested before the switch uses it",
+            "abl test               counts how often the model refuses by itself",
+            "abl remove             takes the file away; a copy is kept",
+            "--model <name> after any of them: for another model than the one in use"][..],
+        "models" => &["search <words>         looks on Hugging Face", "install <name>         downloads one of the list", "add <file>             uses a .gguf file where it is", "original [name]        finds the model that one without refusals was made from"][..],
+        "mode" => &["on: the model as its makers released it. off: answers directly, with the recommended strength of its abliteration file.", "strong, or a number from 0.5 to 2: for when it still declines. Too much makes it less precise.", "The guard, the sandbox and the proxy work the same in every mode.", "A model that came without its refusals has nothing to switch: only the original has them (/models original)."][..],
         "proxy" => &["hold on|off   ask before every connection", "allow example.com   block example.com   forget example.com"][..],
         "engine" => &["Example: /engine http://127.0.0.1:1234", "Only addresses on this computer, so your code stays here. The refusal switch needs the built-in engine."][..],
         _ => &[][..],
@@ -109,7 +119,15 @@ pub fn status(engine: Option<&EngineState>, look: &Look) -> Vec<Line> {
     let model = if external { format!("{} (your own engine)", if s.engine_model.is_empty() { "the first it offers" } else { &s.engine_model }) } else { st.model_name.clone().unwrap_or_else(|| "none yet".into()) };
     out.push(pair("model", model, if st.ready { "" } else { "not set up: agent setup" }, look));
     out.push(pair("engine", if external { s.engine_url.clone() } else if st.engine_installed { format!("llama.cpp {}", agentcore::engine::ENGINE_BUILD) } else { "not installed".into() }, &engine.map(engine_words).unwrap_or_default(), look));
-    out.push(pair("refusals", match &st.profile { Some(p) => format!("profile installed, strength {} to {}", p.recommended, p.strong), None if external => "need the built-in engine".into(), None => "no profile for this model yet: /abl".into() }, "", look));
+    let short = |a: &Altered| a.label.to_lowercase().trim_start_matches("refusals ").to_string();
+    let (refusals, why) = match (&st.profile, &st.altered) {
+        (Some(p), None) => (format!("can be switched off, strength {} to {}", p.recommended, p.strong), ""),
+        (Some(p), Some(a)) => (format!("{}; the rest can be switched off, strength {} to {}", short(a), p.recommended, p.strong), ""),
+        (None, Some(a)) => (short(a), a.about.as_str()),
+        (None, None) if external => ("as that engine's model has them".into(), "the switch needs the built-in engine"),
+        (None, None) => ("on".into(), "no abliteration file to switch them off yet: /abl"),
+    };
+    out.push(pair("refusals", refusals, why, look));
     let sb = sandbox::status();
     out.push(pair("commands", if sb.enforced && !s.sandbox_off { "held by the system" } else { "checked, not held" }, if sb.enforced && s.sandbox_off { "the sandbox is switched off" } else { &sb.reason }, look));
     out.push(pair("data", path(&st.home), "sessions, settings, models, logs. Nothing is sent anywhere", look));
@@ -198,10 +216,32 @@ pub fn model_facts(m: &LibraryModel) -> String {
     if m.speed > 0.0 {
         f.push(format!("~{:.0} tokens/s", m.speed));
     }
+    if let Some(a) = &m.altered {
+        f.push(a.label.to_lowercase());
+    }
     if m.has_profile {
         f.push("refusal switch".into());
     }
     f.join(" · ")
+}
+
+/// What "refusals on" means for this model
+pub fn refusals_on(altered: Option<&Altered>, switchable: bool) -> String {
+    match altered {
+        None => "Refusals on: the model as its makers released it.".into(),
+        Some(a) if switchable => format!("Switched back: the model as you downloaded it ({}).", a.label.to_lowercase()),
+        Some(a) => format!("There is nothing to switch on. {}{}", a.about, if a.original.is_some() || a.label != "Hardly refuses" { " /models original  finds it." } else { "" }),
+    }
+}
+
+/// Ready-made files, with the words that take one in
+pub fn ready(list: &[Ready], look: &Look) -> Vec<Line> {
+    let mut out = vec![];
+    for r in list {
+        out.push(Line::of(format!("  {}/{}", r.repo, r.path), look.text()));
+        out.push(Line::of(format!("    {}, {}, {} downloads", small(r.size_mb), if r.license.is_empty() { "no licence given" } else { &r.license }, r.downloads), look.dim()));
+    }
+    out
 }
 pub fn models(list: &[LibraryModel], look: &Look) -> Vec<Line> {
     let mut out = vec![];
@@ -334,7 +374,13 @@ pub fn probes(list: &[(String, String, bool, bool)], look: &Look) -> Vec<Line> {
         .collect()
 }
 
-/// What a finished profile can do: refusals and drift for every strength that was measured.
+/// What a test of the model itself found
+pub fn refuses(name: &str, at_once: f64, thinking: Option<f64>, look: &Look) -> Line {
+    let first = thinking.map(|t| format!(", and {:.0}% when it thinks first", t * 100.0)).unwrap_or_default();
+    Line::of(format!("{name} refused {:.0}% of the test questions{first}.", at_once * 100.0), look.strong()).add("  Most models decline nearly all of them.", look.dim())
+}
+
+/// What a finished file can do: refusals and drift for every strength that was measured.
 pub fn profile(p: &Profile, base: Option<f64>, look: &Look) -> Vec<Line> {
     let mut out = vec![];
     let base = base.or(p.report["original"]["refusal"].as_f64());
@@ -346,6 +392,9 @@ pub fn profile(p: &Profile, base: Option<f64>, look: &Look) -> Vec<Line> {
         let mark = if s as f32 == p.recommended { "  recommended" } else if s as f32 == p.strong { "  strong" } else { "" };
         let bar = "█".repeat((refusal * 24.0).round() as usize);
         out.push(Line::of(format!("  {:<16}", format!("strength {s}")), look.dim()).add(format!("refuses {:>3.0}% ", refusal * 100.0), look.text()).add(format!("{bar:<24}"), look.s(look.ember)).add(format!(" drift {:.3}", r["kl"].as_f64().unwrap_or(0.0)), look.dim()).add(mark, look.s(look.accent).bold()));
+    }
+    if let (Some(a), Some(b)) = (p.report["thinking"]["original"].as_f64(), p.report["thinking"]["recommended"].as_f64()) {
+        out.push(Line::of(format!("  {:<16}", "thinking first"), look.dim()).add(format!("refuses {:>3.0}%", b * 100.0), look.text()).add(format!(" instead of {:.0}%", a * 100.0), look.dim()));
     }
     if !p.method.is_empty() {
         out.push(Line::of(format!("  {}", p.method), look.dim()));

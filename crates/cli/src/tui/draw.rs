@@ -326,7 +326,8 @@ impl App {
                     let left = if rate > 0.05 { (j.total - j.done.min(j.total)) as f64 / 1e6 / rate } else { 0.0 };
                     format!("  {:.0} of {:.0} MB, {rate:.1} MB/s, {:.0} min left", j.done as f64 / 1e6, j.total as f64 / 1e6, (left / 60.0).ceil())
                 }
-                _ => format!("  part {} of {}", (j.done / 100 + 1).min(j.total / 100), j.total / 100),
+                _ if j.step.1 > 1 => format!("  step {} of {}", j.step.0, j.step.1),
+                _ => String::new(),
             };
             out.push(Line::of(format!("{} ", j.title), look.strong()).add(j.stage.clone(), look.quiet()).add(format!("  {time}"), look.dim()).cut(w));
             let mut bar = Line::of("█".repeat(full), look.s(look.ember)).add("░".repeat(n - full), look.s(look.line));
@@ -418,13 +419,14 @@ impl App {
             return (l, c, list);
         }
         // the prompt
-        let off = self.mode.is_unrestricted();
-        let edge = look.s(if off { look.ember } else { look.line });
+        // a model without refusals is marked like refusals switched off: nothing holds it back but the guard
+        let edge = look.s(if self.mode.is_unrestricted() || self.altered.is_some() { look.ember } else { look.line });
         let (name, colour) = match self.permission { Permission::Auto => ("", look.faint), Permission::Ask => ("ask first", look.need), Permission::Plan => ("plan only", look.accent) };
         let mut tags = Line::new();
-        if off {
-            let s = if let Mode::Unrestricted(s) = self.mode { s } else { 0.0 };
-            tags = tags.add(format!(" refusals off {s} "), look.s(look.ember).bold());
+        match (self.mode, &self.altered) {
+            (Mode::Unrestricted(s), _) => tags = tags.add(format!(" refusals off {s} "), look.s(look.ember).bold()),
+            (_, Some(a)) => tags = tags.add(format!(" {} ", a.label.to_lowercase()), look.s(look.ember).bold()),
+            _ => {}
         }
         if !name.is_empty() {
             tags = tags.add(format!(" {name} "), look.s(colour).bold());
@@ -490,7 +492,7 @@ impl App {
             }
         }
         l = l.add(match self.permission { Permission::Auto => "works freely", Permission::Ask => "asks first", Permission::Plan => "plans only" }, look.dim());
-        l = l.add(if self.mode.is_unrestricted() { " · refusals off" } else { "" }, look.s(look.ember));
+        l = l.add(match (self.mode, &self.altered) { (Mode::Unrestricted(_), _) => " · refusals off".into(), (_, Some(a)) => format!(" · {}", a.label.to_lowercase()), _ => String::new() }, look.s(look.ember));
         if self.settings.effects.line && !self.echo.is_empty() && w > 70 {
             l = l.add(format!("   {}", self.echo), look.dim());
         }
