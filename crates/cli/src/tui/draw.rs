@@ -122,12 +122,25 @@ impl App {
         Style::new(c).bold()
     }
 
+    /// What to know first, as much of it as fits into one line
+    fn first_keys(&self, width: usize) -> Line {
+        let mut l = Line::new();
+        for (key, what) in [("/help", "commands"), ("@", "files"), ("shift+tab", "how free it is")] {
+            let more = l.clone().add(if l.0.is_empty() { "" } else { "    " }, Style::default()).add(key, self.look.s(self.look.accent)).add(format!("  {what}"), self.look.dim());
+            if more.width() > width {
+                break;
+            }
+            l = more;
+        }
+        l
+    }
+
     /// What stays at the top of the conversation.
     pub fn banner(&self) -> Vec<Line> {
         let look = &self.look;
         let mark = brand::wordmark(brand::NAME);
         let wide = width_of(&mark[0]);
-        let right = [Line::of(brand::TITLE, look.strong()).add(format!("  {}", env!("CARGO_PKG_VERSION")), look.dim()), Line::of(brand::MOTTO, look.quiet()), Line::of("/help", look.s(look.accent)).add("  commands    ", look.dim()).add("@", look.s(look.accent)).add("  files    ", look.dim()).add("shift+tab", look.s(look.accent)).add("  how free it is", look.dim())];
+        let right = [Line::of(brand::TITLE, look.strong()).add(format!("  {}", env!("CARGO_PKG_VERSION")), look.dim()), Line::of(brand::MOTTO, look.quiet()), self.first_keys(self.screen.room().saturating_sub(if self.screen.width < wide + 46 { 2 } else { wide + 4 }))];
         let mut out = vec![Line::new()];
         if self.screen.width < wide + 46 || !self.caps.unicode {
             out.push(Line::of(format!(" {} ", brand::NAME.to_uppercase()), look.s(look.accent).bold().reverse()).add("  ", Style::default()).join(right[0].clone()));

@@ -403,6 +403,18 @@ fn every_window_size_works() {
 }
 
 #[test]
+fn the_beginning_fits_every_window() {
+    let lab = Lab::new(json!({}));
+    for cols in [26, 40, 60, 75, 80, 84, 90, 120] {
+        let s = lab.start((cols, 40), &[], &[]);
+        s.until("NORMAL");
+        let t = s.text();
+        let head: Vec<&str> = t.lines().take_while(|l| !l.contains("─")).filter(|l| !l.trim().is_empty()).collect();
+        assert!(t.contains("/help") && head.iter().filter(|l| l.contains("/help") || l.contains("Local Coding") || l.contains("runs on")).count() <= 3 && !t.contains("\nfree it is"), "{cols}:\n{t}");
+    }
+}
+
+#[test]
 fn what_is_pasted_is_not_sent() {
     let lab = Lab::new(json!({}));
     let s = lab.start((100, 40), &[], &[]);
