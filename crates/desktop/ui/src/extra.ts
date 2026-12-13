@@ -5,7 +5,7 @@ import type * as C from "@core";
 import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { jobWatch, on as hear, type Job } from "./api";
 import { openMenu, type MenuItem } from "./parts/controls";
-import { altered, app, forceMode, loose, saveSettings, toast, watch, type Page } from "./state";
+import { altered, app, forceMode, isOff, loose, saveSettings, toast, watch, type Page } from "./state";
 
 /** Everything the core reports about the session on screen, after it was drawn. `view`: another page or session is
     shown. `job`: longer work outside of sessions, with how much of it is done. */
@@ -91,8 +91,13 @@ const mine = (e: C.UiEvent) => {
   return e.type === "engine" || id === ("meta" in e ? e.meta.id : "item" in e && typeof e.item === "object" ? e.item.session : "request" in e ? e.request.session : "event" in e ? e.event.session : "session" in e ? e.session : "id" in e ? e.id : undefined);
 };
 
-/** An extra knows refusals on and off. A model that came without them looks to it like one with refusals switched off… */
-const told = (e: C.UiEvent): C.UiEvent => (e.type === "session" && altered() && e.meta.mode.kind === "original" ? { ...e, meta: { ...e.meta, mode: { kind: "unrestricted", strength: 1 } } } : e);
+/** An extra knows refusals on and off, and is told what is really so: a model that came without them is like one with
+    refusals switched off, and a switch that has nothing to switch is none… */
+const told = (e: C.UiEvent): C.UiEvent => {
+  if (e.type !== "session") return e;
+  const off = isOff(e.meta) || !!altered();
+  return off === (e.meta.mode.kind === "unrestricted") ? e : { ...e, meta: { ...e.meta, mode: off ? { kind: "unrestricted", strength: 1 } : { kind: "original" } } };
+};
 /** …and newer jobs look like the ones they resemble. */
 const like = (j: Job): Job => (j === "import_ready" ? "build_profile" : j === "test_model" ? "compare" : j);
 

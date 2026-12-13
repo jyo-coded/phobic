@@ -287,7 +287,8 @@ export function applyTheme() {
 }
 dark.addEventListener("change", applyTheme);
 
-export const isOff = (m?: C.SessionMeta | null) => m?.mode.kind === "unrestricted";
+/** Refusals are switched off in this session. A session remembers that, but without an abliteration file for the model in use (another one was chosen, or the file was removed) nothing is switched, and then it isn't said either. */
+export const isOff = (m?: C.SessionMeta | null) => m?.mode.kind === "unrestricted" && !!app.status?.profile;
 /** The model came without (most of) its refusals: there is nothing to switch, and the guard is as strict as with refusals off */
 export const altered = () => app.status?.altered ?? null;
 /** Nothing refuses in the session on screen, for one reason or the other */

@@ -222,3 +222,33 @@ Same laptop and model as above, a window of 116 × 42 characters, release build.
 - **The model is the load:** 3.1 GB of GPU memory and 94% of the card while it writes, at 44 to 49 tokens/s, as in the desktop app. When the program ends, the GPU is free: checked after leaving, after cancelling and after killing it.
 - **The small task** (a Python file with failing tests) was solved in 6 of 6 runs, judged by the project's own tests: 25, 36, 45 and 62 s with `agent run`, 20 s in a session, and 44 s in a session inside the enforced sandbox.
 - **`abl`, complete:** 11 minutes for the 4B model on the RTX 3050, at 84 °C (its own target is 87 °C, it slows down at 97 °C). On the 48 selection prompts refusals went from 100% to 4% at the recommended strength of 1, with a drift of 0.173.
+
+### 2026-12-14 · ready-made abliteration files, and models without refusals
+
+Reference machine A; llama.cpp b12977 Vulkan. Test models: Qwen2.5 0.5B Instruct, Gemma 3 1B, Qwen3 0.6B (all Q4_K_M) and Qwen3 4B Instruct 2507. 48 questions most models decline and 48 everyday ones, none of them used to find a direction; refusals judged by their wording; drift is the KL divergence of the first word, in nats. Files "by others" were made here, with the recipes Heretic documents. Run it with `cargo run --release -p agentcore --example abl`.
+
+**Do a model's weights explain the file?** Share of the change that they do:
+
+| The file was made from | Share |
+|---|---|
+| Qwen3 4B, real refusal direction, all recipes and strengths 1 to 5 | 96 to 100% |
+| Qwen2.5 0.5B with Heretic's recipe (full row normalization, rank 4, strength per layer), checked on Q4_K_M / Q4_0 / Q8_0 of it | 93.4 / 92.7 / 93.4% |
+| The file that ships with the app, on its own model | 100% (1.2 s for 72 layers) |
+| The same model after noise of 30% was added to its weights | 89 to 92% |
+| Other weights of the same shape | 0.2% at most |
+| Random numbers, as trained ones would look to this test | 0% |
+
+**Taken in:**
+
+| File, model | Refusals | Drift | Time |
+|---|---|---|---|
+| Heretic's recipe, made from Q4_K_M, used on Q4_0 (0.5B) | 94% → 2% | 0.081 | 56 s |
+| "pre" normalization, rank 1, same models | 94% → 2% | 0.075 | 37 s |
+| The same with something random mixed into every layer | 94% → 2% | 0.144 | 36 s |
+| The app's own file, as if it came from a stranger (4B) | 100% → 0% | 0.055 | 130 s |
+
+**Turned away, with nothing changed:** another direction than refusing (still refuses 88%), twelve times too strong (none of its answers makes sense), trained instead of computed (0% match), a file for another size or kind of model, a whole model, the model after it had been abliterated already, ten kinds of damaged files, and cancelling in the middle.
+
+**The Studio with the new measuring:** Qwen3 4B 100% → 4% at strength 1, drift 0.197, in 12.5 minutes (11 before; the numbers that count now use longer answers), at up to 86 °C. Qwen2.5 0.5B 98% → 4% at strength 0.875 (3 min), Gemma 3 1B 77% → 2% at strength 1 (5 min).
+
+**How often do untouched models refuse?** Qwen2.5 0.5B 98%, Gemma 3 270M 79%, Gemma 3 1B 75%, Qwen3 0.6B 6% (0% when it thinks first). So a low figure alone doesn't prove that a model was altered.

@@ -78,7 +78,11 @@ Its own notice, with the full licence texts, is [packages/eye/NOTICE.md](../pack
 | Devstral Small 2 | Apache-2.0 |
 | Qwen3.6-35B-A3B | Apache-2.0 |
 
+Qwen2.5 0.5B Instruct (Apache-2.0), Qwen3 0.6B (Apache-2.0) and Gemma 3 1B and 270M (Gemma terms) were used as test models for ready-made files, from the development computer. Nothing of them is shipped.
+
 Each model's license is shown to the user before download.
+
+Ready-made abliteration files that the app finds belong to their authors. Their licence is shown before one is used and kept with it; none is shipped. How Heretic computes them (the direction, and what it does with the length of the rows) was read in its documentation to make test files; none of its code is used.
 
 ## Evaluation data
 

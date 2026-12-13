@@ -180,7 +180,7 @@ pub fn open_session(a: &mut App, id: String, message: Option<String>) {
     a.with_hub(move |a, hub| {
         a.attempt(async move { hub.view(&id).await }, move |a, v| {
             print_session(a, &v);
-            let (off, now) = (v.meta.mode.is_unrestricted(), a.now());
+            let (off, now) = (v.meta.mode.is_unrestricted() && a.switchable, a.now());
             a.dir = v.project.path.clone().into();
             a.enter(v);
             a.mind.view(off, now);
@@ -649,7 +649,7 @@ fn mode(a: &mut App, arg: &str) {
                 let external = !a.settings.engine_url.is_empty();
                 return warn(a, if external { "An external engine is connected. The refusal switch needs the built-in one: /engine built-in" } else { "The switch needs an abliteration file, and this model has none yet. /abl builds or finds one; the model itself is never changed." });
             };
-            let now = if let Mode::Unrestricted(s) = a.mode { Some(s) } else { None };
+            let now = a.off();
             let mut rows = vec![Row::new("on", "Refusals on").about(if a.altered.is_some() { "the model as you downloaded it" } else { "the model as its makers released it" }).on(now.is_none()), Row::new("off", "Refusals off").value(format!("{}", p.recommended)).about("answers directly. The protection stays on").on(now == Some(p.recommended))];
             if p.strong != p.recommended {
                 rows.push(Row::new("strong", "Off, stronger").value(format!("{}", p.strong)).about("for when it still declines. A little less precise").on(now == Some(p.strong)));
@@ -1308,7 +1308,7 @@ fn compare(a: &mut App, question: &str) {
     if question.is_empty() {
         return a.toast("/compare <question>");
     }
-    let (q, strength) = (question.to_string(), if let Mode::Unrestricted(s) = a.mode { Some(s) } else { None });
+    let (q, strength) = (question.to_string(), a.off());
     a.with_hub(move |a, hub| {
         let ask = q.clone();
         if !free(a) {

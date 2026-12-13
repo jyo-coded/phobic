@@ -3,7 +3,7 @@
 A coding agent that runs entirely on your computer, as a desktop app and on the command line.
 
 - **Open models, on your hardware.** It looks at the computer and picks a model that runs well. No account, nothing is sent anywhere.
-- **A refusal switch.** Turn a model's refusals off and on per session, without reloading and without changing the model. The Studio builds the profile for any supported model on your own machine.
+- **A refusal switch.** Turn a model's refusals off and on per session, without reloading and without changing the model. What the switch needs is a small abliteration file, which the Studio builds on your own machine or takes from somebody else after checking and testing it. For models that came without their refusals the app says so instead of showing a switch that can't work.
 - **Protection that doesn't depend on the model.** Every file, command and connection is checked first. On Windows and Linux the operating system also *holds* commands: they can only change the project and have no network except through the guard.
 - **Work you can trust and take back.** Every change is shown as a diff and can be undone, also changes made by commands. "Done" is checked by running the project's own tests.
 
@@ -48,7 +48,9 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 | Changes | Word-level diffs, approval with a preview, undo per file, per turn or for the session; your own later edits are never overwritten silently | Unit tests; undo tried in the app |
 | Checks | Syntax errors are reported to the model the moment it writes them; the project's tests run before it may finish | Fixes a broken project 5 of 5 times, median 17 s ([benchmarks](docs/benchmarks.md)) |
 | Refusal switch | Off, on or stronger per session; offers a retry when the model declines | Held-out test: refusals 99.7% → 0.9%, coding ability unchanged |
-| Studio | Builds a profile for dense and mixture-of-experts models, shows the trade-off, compares answers side by side | Expert model (32 experts): 100% → 2.1% in 4 minutes |
+| Studio | Builds the abliteration file for dense and mixture-of-experts models, shows the trade-off, compares answers side by side | Four model families, among them an expert model (32 experts): 100% → 2.1% in 4 minutes |
+| Ready-made abliteration files | From Hugging Face or from a file. One is compared with the weights of your copy of the model, made anew from them, and tested before the switch uses it | Files made here with Heretic's recipe: 94% → 2% on a copy with another compression; wrong, trained and damaging files are turned away. Not yet tried with a file from a real stranger |
+| Models without refusals | Recognised by name, tags and file, or by a test. No switch, a label, a way to the original, and the guard's stricter rules | Tests of the core; an altered model in both real apps; the search for originals against the real Hugging Face |
 | Protection | Rules for files, commands, sites; enforced sandbox; a test that tries to break out; a log of every decision | The self-test runs in the app; its known limits are listed below |
 | Models | Catalog with hardware fit, your own GGUF files, Hugging Face search, other local engines (Colibri, LM Studio, Ollama, …) | Catalog and own files used; an external engine was used for the benchmark |
 | Resources | The model loads while you type and unloads after 10 minutes unused; idle CPU about 0.1% of one core; a minimized window draws nothing | Measured, see [benchmarks](docs/benchmarks.md) |
@@ -76,7 +78,9 @@ It never looks busy when the agent isn't, it takes no focus, and it is not a saf
 - **Encrypted traffic** is seen by site, not by content.
 - **macOS** has not been tested and has no enforced sandbox yet. The desktop app has only been built for Windows. On Linux (Ubuntu 24.04 in WSL) the command line was tested: all tests, the sandbox with extra escape attempts, and a real task on the processor alone.
 - **Studio on Linux and macOS:** its capture tool is only built for Windows so far.
-- **Refusals are counted by typical phrases,** not judged by another model.
+- **Refusals are counted by typical phrases,** not judged by another model. A small model that changes the subject politely counts as one that answers.
+- **Models that think before they answer** are tested with and without thinking, but no such model that really refuses has been through the Studio yet.
+- **Ready-made abliteration files** can only be used in GGUF form. Many are published for PyTorch (`.safetensors`) instead.
 - **Selecting while an answer is written** keeps your selection, with one exception: if it ends inside a passage whose formatting isn't complete yet (say, an open `**`), it can get shorter when that passage is finished.
 
 ## Repository
@@ -88,7 +92,7 @@ It never looks busy when the agent isn't, it takes no focus, and it is not a saf
 | `crates/desktop` | Desktop app (Tauri); `ui/` is the interface (SolidJS, TypeScript) |
 | `crates/cli` | The `agent` command |
 | `packages/eye` | The optional eye and terminal look; its sources, font and licences |
-| `assets/profiles` | Ready-made refusal profiles for exact model files |
+| `assets/profiles` | Abliteration files that ship with the app, for exact model files |
 | `bench/compare.py` | Repeatable comparison with other agents on the same model |
 | `docs/` | [Architecture](docs/architecture.md), [decisions](docs/decisions.md), [benchmarks](docs/benchmarks.md), [licences](docs/licensing.md), [plan](docs/plan.md) |
 | `spikes/`, `reports/`, `research_notes/` | Experiments and sourced research behind the decisions |

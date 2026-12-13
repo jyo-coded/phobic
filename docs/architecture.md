@@ -1,6 +1,6 @@
 # Architecture
 
-How the product is built today (2026-12-12). Why it is built this way is in [decisions.md](decisions.md); measurements are in [benchmarks.md](benchmarks.md).
+How the product is built today (2026-12-14). Why it is built this way is in [decisions.md](decisions.md); measurements are in [benchmarks.md](benchmarks.md).
 
 ## 1. Shape
 
@@ -21,7 +21,7 @@ How the product is built today (2026-12-12). Why it is built this way is in [dec
  └───────────┬──────────────────────────────────────────────────┬────────────────┘
              ▼                                                  ▼
    llama-server (separate process)                  agent-sandbox (separate program)
-   model + refusal profile at strength 0            holds commands, tests itself
+   model + abliteration file at strength 0          holds commands, tests itself
 ```
 
 - The core runs inside the app; there is no background service and no open port except the guard's proxy on 127.0.0.1.
@@ -42,7 +42,10 @@ How the product is built today (2026-12-12). Why it is built this way is in [dec
 | `sandbox` | Uses the enforced sandbox of Windows (`agent-sandbox` accounts) or Linux (bubblewrap) |
 | `engine` | Installs, starts and shares llama-server; the refusal switch; external engines |
 | `app`, `hw`, `catalog`, `library`, `gguf` | Hardware scan, memory plan, models and what is inside a model file |
-| `studio`, `profile` | Builds and stores refusal profiles |
+| `measure` | Asks a model the test questions: how often it refuses, how far everyday answers drift, whether it still makes sense. For models that think first, too |
+| `studio`, `profile` | Builds the abliteration file for a model; keeps them, with a copy of each one that is replaced |
+| `abliteration` | Finds ready-made files, compares them with the model's weights, makes them anew from these, tests them |
+| `refusals` | Knows models that came without their refusals, and which model they were made from |
 | `packages` | Optional packages: installs them, and hands out only files whose fingerprint is built into the app |
 
 ## 3. Key flows
@@ -59,10 +62,25 @@ When the context is three quarters full, old tool output is dropped first, then 
 
 ### The refusal switch
 
-- A profile is a rank-1 LoRA adapter loaded at strength 0. Every request names its strength explicitly, so sessions with different settings can't affect each other.
+- An abliteration file is a LoRA adapter (rank 1 if the Studio built it) loaded at strength 0. Every request names its strength explicitly, so sessions with different settings can't affect each other.
 - Strength 0 removes the adapter from the calculation: the answers are bit for bit the original model's.
 - With enough GPU memory each mode has its own cache. Otherwise the conversation is re-read after a switch, and the app does that in the background while you type.
 - Mixture-of-experts models get one adapter row per expert.
+
+### A ready-made abliteration file
+
+```
+file ─► shape: only layers an abliteration touches, in this model's sizes
+     ─► match: do this model's weights explain the change? (right model: over 90%, others: about 0)
+     ─► made anew: directions from the file, everything else from this model's weights
+     ─► test: 48 questions most models decline, 48 everyday ones, with and without it ─► the switch uses it
+```
+
+A LoRA changes a matrix W by B·A. Let Q be an orthonormal basis of the columns of B: the directions the file works on. What the model itself writes along them is P = Qᵀ·W. In an abliteration B·A = Q·C·P with a small matrix C, so the part of B·A that has this form is the match, and only this part is kept. A change that was trained into a file doesn't have this form, so it is gone afterwards. The directions themselves are still the file's: a badly chosen one gets through, and the test is there to find that. The engine never reads the downloaded file.
+
+### A model without refusals
+
+What is gone from a model's file can't be switched on. Such a model is recognised by what its author says (name, tags, the file's own description, and those of the models it was made from), or because our test found that it refuses 20% or less. Then there is no switch, the interfaces show a label, and the policy works as with refusals switched off. This is decided anew for each turn, because the model can change between two. With another engine only the model's name can tell.
 
 ### A command
 

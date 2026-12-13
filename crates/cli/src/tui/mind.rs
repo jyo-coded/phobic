@@ -166,6 +166,8 @@ pub struct Mind {
     off: bool,
     /// The model came without its refusals: to the eye that is the same as refusals switched off
     pub loose: bool,
+    /// The refusal switch has something to switch
+    pub can: bool,
     flash: Option<(Mood, f64)>,
     active: f64,
     typed: f64,
@@ -193,6 +195,7 @@ impl Mind {
             asked: HashSet::new(),
             off: false,
             loose: false,
+            can: false,
             flash: None,
             active: 0.0,
             typed: LONG_AGO,
@@ -230,7 +233,7 @@ impl Mind {
         match e {
             UiEvent::Engine { engine: EngineState::Failed { .. } } => self.show(Mood::Failed, now),
             UiEvent::Session { meta, state, .. } => {
-                let off = meta.mode.is_unrestricted() || self.loose;
+                let off = meta.mode.is_unrestricted() && self.can || self.loose;
                 if off != self.off {
                     self.show(if off { Mood::Unlocked } else { Mood::Locked }, now);
                 }

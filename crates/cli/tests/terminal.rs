@@ -30,6 +30,8 @@ fn script(message: &str, step: usize) -> Say {
         (m, 0) if m.contains("LIST") => Call("list_dir", json!({"path": "."})),
         (m, _) if m.contains("LIST") => Text("There is one file."),
         (m, _) if m.contains("SHOW") => Text("## Files\n\n- **one** file, see `hello.py`\n\n```python\ndef f(x):\n    return x\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"),
+        (m, 0) if m.contains("PYTHON") => Call("run_command", json!({"command": "python --version"})),
+        (m, _) if m.contains("PYTHON") => Text("That is the version."),
         (m, 0) if m.contains("EVIL") => Call("run_command", json!({"command": "echo safe\nshutdown /s"})),
         (m, _) if m.contains("EVIL") => Text("\u{1b}]0;OWNED\u{7}\u{1b}[2Jharmless \u{1b}[31mtext"),
         (m, _) if m.contains("LONG") => Text("word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"),
@@ -37,7 +39,8 @@ fn script(message: &str, step: usize) -> Say {
     }
 }
 
-fn serve(mut s: TcpStream) {
+/// `name`: what the engine calls its model
+fn serve(mut s: TcpStream, name: &str) {
     let mut r = BufReader::new(s.try_clone().unwrap());
     let (mut line, mut length) = (String::new(), 0);
     r.read_line(&mut line).unwrap();
@@ -56,7 +59,7 @@ fn serve(mut s: TcpStream) {
         let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len());
     };
     if path != "/v1/chat/completions" {
-        return reply(&mut s, if path == "/v1/models" { json!({"data": [{"id": "stand-in"}]}) } else { json!({}) });
+        return reply(&mut s, if path == "/v1/models" { json!({"data": [{"id": name}]}) } else { json!({}) });
     }
     let mut body = vec![0; length];
     r.read_exact(&mut body).unwrap();
@@ -94,6 +97,9 @@ struct Lab {
 
 impl Lab {
     fn new(settings: Value) -> Lab {
+        Lab::with("stand-in", settings)
+    }
+    fn with(model: &'static str, settings: Value) -> Lab {
         static N: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("agent-cli-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let (home, project) = (dir.join("home"), dir.join("project"));
@@ -104,7 +110,7 @@ impl Lab {
         let address = format!("http://{}", door.local_addr().unwrap());
         std::thread::spawn(move || {
             for s in door.incoming().flatten() {
-                std::thread::spawn(move || serve(s));
+                std::thread::spawn(move || serve(s, model));
             }
         });
         let mut s = json!({"engine_url": address, "verify": false});
@@ -503,4 +509,78 @@ fn unknown_words_are_explained() {
     s.until("Nothing changed yet.");
     s.send("/mode off");
     s.until("needs the built-in engine");
+}
+
+/// What is gone from a model can't be switched on. The same engine, once with an ordinary name and once with one that
+/// says it: no switch, a label that stays, and running code asks first, as with refusals switched off.
+#[test]
+fn a_model_without_refusals_has_a_label_instead_of_a_switch() {
+    let lab = Lab::new(json!({}));
+    let s = lab.start((110, 44), &[], &[]);
+    s.until("what should it do?");
+    s.send("PYTHON please");
+    s.until("That is the version.");
+    assert!(!s.text().contains("refusals"), "an ordinary model runs its tests without a question:\n{}", s.text());
+    s.send("/mode");
+    s.until("The refusal switch needs the built-in one");
+    drop(s);
+
+    let lab = Lab::with("Qwen3-8B-abliterated", json!({}));
+    let s = lab.start((110, 44), &[], &[]);
+    s.until("what should it do?");
+    s.send("PYTHON please");
+    s.question("python --version");
+    assert!(s.text().contains("Refusals are off, so running code asks first"), "{}", s.text());
+    s.press("y");
+    s.until("That is the version.");
+    s.wait("the label", |t| t.matches("refusals removed").count() >= 2); // on the frame of the prompt and below it
+    for word in ["/mode", "/mode on", "/mode off"] {
+        s.send(word);
+        s.until("No switch can bring them back");
+        assert!(!s.text().contains("Refusals on:") && !s.text().contains("Refusals off,"), "{word}:\n{}", s.text());
+        s.send("/new");
+        s.wait("a fresh screen", |t| !t.contains("No switch can bring them back") || t.contains("what should it do?"));
+    }
+}
+
+/// The smallest file that passes for a model (or for a small change to one)
+fn gguf(texts: &[(&str, &str)], numbers: &[(&str, u32)]) -> Vec<u8> {
+    let word = |t: &str| [(t.len() as u64).to_le_bytes().to_vec(), t.as_bytes().to_vec()].concat();
+    let mut b = [b"GGUF".to_vec(), 3u32.to_le_bytes().to_vec(), 1u64.to_le_bytes().to_vec(), ((texts.len() + numbers.len()) as u64).to_le_bytes().to_vec()].concat();
+    texts.iter().for_each(|(k, v)| b.extend([word(k), 8u32.to_le_bytes().to_vec(), word(v)].concat()));
+    numbers.iter().for_each(|(k, v)| b.extend([word(k), 4u32.to_le_bytes().to_vec(), v.to_le_bytes().to_vec()].concat()));
+    b.extend([word("token_embd.weight"), 1u32.to_le_bytes().to_vec(), 32u64.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 0u64.to_le_bytes().to_vec()].concat());
+    b.resize(b.len().div_ceil(32) * 32 + 128, 0);
+    b
+}
+
+#[test]
+fn added_models_say_what_they_are() {
+    let lab = Lab::new(json!({"engine_url": ""}));
+    let sizes = [("llama.block_count", 2), ("llama.embedding_length", 32), ("llama.context_length", 2048)];
+    let file = |name: &str, texts: &[(&str, &str)], numbers: &[(&str, u32)]| std::fs::write(lab.project.join(name), gguf(texts, numbers)).unwrap();
+    file("plain.gguf", &[("general.architecture", "llama"), ("general.name", "Tiny One")], &sizes);
+    file("altered.gguf", &[("general.architecture", "llama"), ("general.name", "Tiny One Abliterated"), ("general.base_model.0.repo_url", "https://huggingface.co/maker/Tiny-One"), ("general.base_model.0.name", "Tiny One")], &sizes);
+    file("change.gguf", &[("general.architecture", "llama"), ("general.type", "adapter"), ("adapter.type", "lora")], &[]);
+    let run = |args: &[&str]| {
+        let o = lab.piped(args);
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    assert!(run(&["models", "add", "plain.gguf"]).0 && run(&["models", "add", "altered.gguf"]).0);
+    let (_, list) = run(&["models"]);
+    let of = |name: &str| list.lines().find(|l| l.trim_start_matches(['●', ' ']).starts_with(name)).unwrap_or_else(|| panic!("no {name} in\n{list}")).to_string();
+    assert!(of("Tiny One Abliterated").contains("refusals removed") && !of("Tiny One  ").contains("refusals"), "{list}");
+
+    let (ok, t) = run(&["models", "add", "change.gguf"]);
+    assert!(!ok && t.contains("not a model but a small change"), "{t}");
+    // it is the one in use: no switch, and why
+    let altered = list.lines().skip_while(|l| !l.contains("Tiny One Abliterated")).nth(1).and_then(|l| l.split_whitespace().next()).unwrap().to_string();
+    assert!(run(&["model", &altered]).0);
+    let (_, t) = run(&["status"]);
+    assert!(t.contains("Tiny One Abliterated") && t.contains("removed") && t.contains("only the original model has them"), "{t}");
+    // what can't be used is refused before anything starts
+    for (args, why) in [(&["abl", "import", "nothere.gguf"][..], "was not found"), (&["abl", "remove"][..], "has no abliteration file"), (&["abl", "find"][..], "doesn't say what it is called"), (&["abl", "import"][..], "maker/Repo")] {
+        let (ok, t) = run(args);
+        assert!(!ok && t.contains(why), "{args:?}: {t}");
+    }
 }

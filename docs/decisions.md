@@ -114,9 +114,9 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
   - **Optimized (optional):** Oathburn (the maintained Heretic fork) or Heretic v2.1.0.
     - Runs in an isolated, uv-managed Python environment, installed only when chosen, as a separate process with unmodified code.
     - Uses the Abliteration modifier with `row_normalization` set to `none`/`pre` for an exact rank-1 result, then "Export the LoRA only", then convert to a GGUF LoRA, then check equivalence.
-  - **Import:**
-    - Published adapters or profiles.
-    - A base plus abliterated model pair, by low-rank extraction of the weight difference, with fidelity measured.
+  - **Import:** see D-033.
+    - Published adapters or profiles. *(done on 2026-12-14)*
+    - A base plus abliterated model pair, by low-rank extraction of the weight difference, with fidelity measured. *(not built)*
 - **Why:**
   - Heretic needs full-precision Hugging Face weights and a large GPU: Qwen3-4B takes about 30–40 minutes on an RTX 3090.
   - Heretic was archived on 2026-11-28.
@@ -401,3 +401,27 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
   - The command line and the sandbox helper needed the C runtime of Visual Studio, which a fresh Windows doesn't have. It is built in now, as Tauri does it for the desktop app; `scripts/imports.py` checks every package for it. The model engine needs it too, so the installer offers Microsoft's own package.
   - The compiler had written the user name of the development computer into the programs hundreds of times, as paths of source files. Packages are built with neutral paths, and packaging stops if a trace is left.
 - **Not done:** signing, and updates that come by themselves. Both need a name and a place to publish first.
+
+## D-033 · A ready-made abliteration file is compared, made anew and tested
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Why:** Building a file takes minutes on a small model and much longer on a big one, and others publish theirs. But such a file doesn't say which model it was made for: those we looked at name only the architecture. One for another model of the same shape loads without an error and then does nothing, or damage. And a LoRA can be trained to do anything.
+- **Decision:**
+  - **The weights decide, not names.** An abliteration is computed from the model's weights, so these must explain it. For the right model they explain over 90%, with every recipe, strength and compression we tried; for other weights of the same shape 0.2% at most ([benchmarks](benchmarks.md)). Below 50% the file is refused.
+  - **Only the directions are used.** The rest is computed again from the copy of the model at hand. The file then fits this copy, also if it is compressed differently, and a change that was trained into it doesn't get through. What remains is the choice of the directions; the test is there for that.
+  - **A test on this computer has the last word.** Refusals must drop to 20% or less, everyday answers may drift by at most 1 nat, and they must still be language. The strength its maker meant comes first; a stronger one is only used if that isn't enough.
+- **Considered:** trusting the name of the repository (a fine-tune often calls itself a compressed copy of the original); refusing only what the engine refuses (it looks at sizes only); accepting whatever passes the test (a small trained change could hide in it).
+- **Left out:** files for PyTorch (`.safetensors`), and methods that optimise the weights freely. Their change doesn't come from the model's own weights, so it can't be told apart from training.
+- **The name:** "refusal profile" became **abliteration file**. The owner's first reaction to "add-on" was that it says the opposite of what the file does.
+
+## D-034 · A model without refusals gets a label instead of a switch
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Why:** For a downloaded "abliterated" model the app showed "Refusals on: the model as its makers released it", and the stricter rules of "refusals off" stayed off, because only the app's own switch was looked at. Both were wrong.
+- **Decision:**
+  - No switch, the label *Refusals removed*, and the way to the original. The guard is as strict as with refusals switched off.
+  - **"Removed" is only said if the author says it.** A test can't tell why a model doesn't refuse: the original Qwen3 0.6B declined 2 to 3 of our 48 questions. By a test alone the label is *Hardly refuses*, and *Refusals partly removed* if an altered model still declines more than 20%.
+  - The measured share is kept with the model. The models of our own list are known by their fingerprint and never marked.
+- **Found on the way:** The Studio judged the first 48 tokens of an answer. A model that thinks first hasn't answered by then, and always begins with the same tag, so it seemed to refuse nothing and to drift nowhere. It is now told to answer at once where its template allows that, and the result is checked once more with thinking. Gemma 3 1B needs more than 48 tokens to get to its refusal (28 of 48 found, 36 with 200 tokens): the numbers that count use 80 now.

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use agentcore::hub::{EngineState, RunState};
 use agentcore::policy::Permission;
 use agentcore::store::ItemBody;
-use agentcore::Mode;
 
 use super::app::{App, Flow};
 use super::eye::{self, Eye, Pose};
@@ -420,11 +419,11 @@ impl App {
         }
         // the prompt
         // a model without refusals is marked like refusals switched off: nothing holds it back but the guard
-        let edge = look.s(if self.mode.is_unrestricted() || self.altered.is_some() { look.ember } else { look.line });
+        let edge = look.s(if self.off().is_some() || self.altered.is_some() { look.ember } else { look.line });
         let (name, colour) = match self.permission { Permission::Auto => ("", look.faint), Permission::Ask => ("ask first", look.need), Permission::Plan => ("plan only", look.accent) };
         let mut tags = Line::new();
-        match (self.mode, &self.altered) {
-            (Mode::Unrestricted(s), _) => tags = tags.add(format!(" refusals off {s} "), look.s(look.ember).bold()),
+        match (self.off(), &self.altered) {
+            (Some(s), _) => tags = tags.add(format!(" refusals off {s} "), look.s(look.ember).bold()),
             (_, Some(a)) => tags = tags.add(format!(" {} ", a.label.to_lowercase()), look.s(look.ember).bold()),
             _ => {}
         }
@@ -492,7 +491,7 @@ impl App {
             }
         }
         l = l.add(match self.permission { Permission::Auto => "works freely", Permission::Ask => "asks first", Permission::Plan => "plans only" }, look.dim());
-        l = l.add(match (self.mode, &self.altered) { (Mode::Unrestricted(_), _) => " · refusals off".into(), (_, Some(a)) => format!(" · {}", a.label.to_lowercase()), _ => String::new() }, look.s(look.ember));
+        l = l.add(match (self.off(), &self.altered) { (Some(_), _) => " · refusals off".into(), (_, Some(a)) => format!(" · {}", a.label.to_lowercase()), _ => String::new() }, look.s(look.ember));
         if self.settings.effects.line && !self.echo.is_empty() && w > 70 {
             l = l.add(format!("   {}", self.echo), look.dim());
         }

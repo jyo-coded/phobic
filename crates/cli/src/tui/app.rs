@@ -151,6 +151,8 @@ pub struct App {
     pub model: String,
     /// It came without (most of) its refusals: there is nothing to switch, and the guard is as strict as with refusals off
     pub altered: Option<Altered>,
+    /// There is an abliteration file for the model in use, so the refusal switch really does something
+    pub switchable: bool,
     pub ready: bool,
     pub held: Option<bool>,
 
@@ -275,6 +277,7 @@ impl App {
             engine: EngineState::Off,
             model: String::new(),
             altered: None,
+            switchable: false,
             ready: false,
             held: None,
             above: vec![],
@@ -453,6 +456,7 @@ impl App {
                 let external = !s.engine_url.trim().is_empty();
                 a.model = if external { if s.engine_model.is_empty() { "your own engine".into() } else { s.engine_model.clone() } } else { st.model_name.clone().unwrap_or_default() };
                 (a.ready, a.held, a.settings) = (st.ready, Some(held), s);
+                (a.switchable, a.mind.can) = (st.profile.is_some(), st.profile.is_some());
                 // which model another engine has shows when it is connected
                 if !external || !matches!(a.engine, EngineState::Ready { .. }) {
                     a.came_without(st.altered);
@@ -460,6 +464,12 @@ impl App {
                 a.dress();
             },
         );
+    }
+
+    /// The strength, if refusals are switched off here. A session remembers that it wants them off, but without a file for
+    /// the model in use nothing is switched, and then it isn't said either.
+    pub fn off(&self) -> Option<f32> {
+        if let Mode::Unrestricted(s) = self.mode { Some(s).filter(|_| self.switchable) } else { None }
     }
 
     /// The model in use came without (most of) its refusals, or not.

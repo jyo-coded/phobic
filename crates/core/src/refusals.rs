@@ -148,19 +148,20 @@ impl Page {
 /// name that says nothing there can be an altered model. `look` reads a page; one that can't be read ends it there.
 pub async fn trace<F: std::future::Future<Output = Option<serde_json::Value>>>(repo: &str, look: impl Fn(String) -> F) -> Origin {
     let (mut at, mut o, mut same) = (repo.to_string(), Origin::default(), true);
-    for _ in 0..6 {
+    for step in 0..6 {
         let info = look(at.clone()).await;
         let page = info.as_ref().map(|i| Page::of(&at, i)).unwrap_or(Page { altered: said_in(&at), ..Default::default() });
         if page.altered {
             o.altered = true;
         } else if o.altered {
-            o.original = info.map(|_| at);
+            o.original = info.is_some().then_some(at);
             break;
         }
         // While it is only copied into another format, it stays the same model. An altered "copy" is none: its author
         // calls the original by that name, and the weights differ.
         if same && (page.altered || !page.copy) {
-            o.base = Some(at.clone());
+            // without its page, the repository itself could be anything: a copy of something, or the model
+            o.base = Some(at.clone()).filter(|_| info.is_some() || step > 0);
             same = false;
         }
         match page.parent {
@@ -271,6 +272,7 @@ mod tests {
         let o = trace("someone/Storyteller-GGUF").await;
         assert_eq!(o, Origin { altered: true, base: Some("someone/Storyteller".into()), original: Some("Qwen/Qwen3.5-9B".into()) });
         // offline: the name still says enough
-        assert!(trace("someone/Thing-Uncensored-GGUF").await.altered && !trace("someone/Thing-GGUF").await.altered);
+        assert!(trace("someone/Thing-Uncensored-GGUF").await.altered);
+        assert_eq!(trace("someone/Thing-GGUF").await, Origin::default(), "and nothing is made up");
     }
 }

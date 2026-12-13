@@ -10,9 +10,9 @@
 //!    strength or compression, 89% if a third of the weights changed since, and 0% for other weights of the same shape
 //!    (docs/benchmarks.md).
 //! 3. **Made anew.** Only the directions are taken from the file. What is taken out along them is computed again, from your
-//!    copy of the model. So it fits this copy, and whatever the file held besides is gone: all that is left can weaken or
-//!    shift what the model does already, and adds nothing that was trained elsewhere. The engine never reads the
-//!    downloaded file.
+//!    copy of the model. So it fits this copy, and a change that was trained into the file doesn't get through: all that
+//!    is left is that the model's own output is turned down or shifted along a few directions. The engine never reads the
+//!    downloaded file. (A badly chosen direction does get through. That is what the test is for.)
 //! 4. **Test.** Refusals and everyday answers with and without it, on this computer.
 
 use std::path::{Path, PathBuf};

@@ -1,4 +1,4 @@
-# Phased plan (draft 1, 2026-12-11; status updated 2026-12-13)
+# Phased plan (draft 1, 2026-12-11; status updated 2026-12-14)
 
 ## Status on 2026-12-12, after the second run
 
@@ -12,6 +12,7 @@
 | 5b Look | **Done**: the optional eye and terminal look; the interface needs a third of the processor time it did while an answer is written |
 | 5c Second look | **Done**: hunter's eye you can move and resize, 28 themes, line to the pointer, readout, reading again, characters in the message box; pages made of cards, own hover texts, sidebar you can resize |
 | 5d Command line | **Done**: an interactive interface in the terminal with all settings and features that apply, the eye, themes, `abl`; see [cli.md](cli.md) |
+| 4b Ready-made files | **Done**: abliteration files that others made, compared, made anew and tested; labels for models that came without refusals (D-033, D-034) |
 | 6 Breadth | Linux: the command line works end to end, with its own enforced sandbox; external engines can be connected |
 
 **Not done, honestly:**
@@ -20,6 +21,9 @@
 3. Colibri itself has not been run here; only another llama-server was connected through the same interface.
 4. Models larger than 4B have not been run on this 4 GB laptop by us.
 5. A refusal check judged by a model instead of phrases.
+   - A model that thinks before it answers, and really refuses, has not been through the Studio or an import. Only Qwen3 0.6B was here, and it hardly refuses.
+   - No abliteration file published by somebody else has been taken in: the files of the tests were made here, with the recipes Heretic documents.
+   - Files for PyTorch (`.safetensors`) can't be used.
 6. A gap in the rules, found on 2026-12-13 by the smoke test and older than the second look: commands on the list of harmless ones (`echo`, `type`, `new-item`, `git commit`, `git stash` and others) are allowed without a look at their target. So `echo x > main.py` gets through in *Plan only* and *Ask first*, and `echo x > C:\…` is called "in your project". Outside the project the enforced sandbox stops it; inside the project, or without the sandbox, nothing does. The rule belongs in `policy.rs`: a command that redirects, creates or commits is a change, and every path in it is judged like the path of a file tool.
 
 **Next ideas, by value:** a larger test suite for the agent; connecting tools through MCP; signed packages and automatic updates (installers for the command line and the desktop app exist, each on its own); reading other opened projects closed on Windows.

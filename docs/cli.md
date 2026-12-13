@@ -176,7 +176,7 @@ The refusal switch needs a small file for each model: it takes out the direction
 
 1. It may only change what an abliteration changes, and your model must have these parts in this size.
 2. It is compared with the weights of your copy of the model. They explain more than 90% of a file that was made from the same model, however it is compressed, and nearly nothing of any other.
-3. It is made anew: only the directions are taken from the file, the rest is computed from your copy. So it fits that copy, and whatever else was in the file is gone.
+3. It is made anew: only the directions are taken from the file, the rest is computed from your copy. So it fits that copy, and a change that was trained into the file doesn't get through.
 4. It is tested here, with and without it: 48 questions that most models decline, and 48 everyday ones. Refusals have to drop to 20% or less, and everyday answers must stay close to what they were.
 
 Both show how often the model still refuses and how much it drifts for every strength. `Esc` twice (or `Ctrl+C` in a shell) cancels; the GPU is free at once and everything is as it was. A file that is replaced or removed is kept in `profiles/earlier`.
