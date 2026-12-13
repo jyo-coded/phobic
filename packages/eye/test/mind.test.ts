@@ -122,9 +122,17 @@ test("where the line to your pointer goes, the iris looks", () => {
   const { mind, run, hear, feel } = lab();
   hear(view()); run(3000);
   mind.led = true; feel("move"); run(60);
-  for (let s = 0; s < 60; s++) { run(1000); assert.equal(mind.look, "pointer", `still after ${s} s without a movement`); }
+  assert.equal(mind.look, "pointer");
+  run(2800);
+  assert.equal(mind.look, "pointer", "a short rest is not a rest");
+  // it rests for three seconds: now the eye looks straight at you, and doesn't look around meanwhile
+  run(400);
+  for (let s = 0; s < 60; s++) { run(1000); assert.ok(mind.look === "you" && Math.hypot(mind.pose.x, mind.pose.y) < 0.02, `looks at ${mind.look} after ${s} s`); }
+  // the first movement, and it follows again
+  feel("move"); run(40);
+  assert.equal(mind.look, "pointer");
   // while the agent works your pointer comes first as long as it moves; then it goes back to the work
-  hear(session("working")); hear(item({ kind: "assistant", text: "x" })); run(40);
+  hear(session("working")); hear(item({ kind: "assistant", text: "x" })); run(1300);
   assert.equal(mind.look, "tail");
   for (let i = 0; i < 20; i++) { feel("move"); run(100); assert.ok(mind.mood === "writing" && mind.look === "pointer"); }
   run(1300);

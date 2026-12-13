@@ -164,7 +164,6 @@ export function start(host: Host, first: C.Effects): Extra {
   // ---------------------------------------------------------------- the moving picture
   let drawing = false, timer = 0, drew = 0, heard = 0, before = 0, tone = HOT[0], risen = 0, rush = 0;
   let pointer: (Box & { text: boolean }) | null = null, seen: Box | null = null; // now, and where it was last: the eye looks after it for a moment
-  let resting = 0; // the timer that runs until your pointer counts as resting
 
   const last = { look: "you" as Look, at: 0, box: null as Box | null };
   /** Where something is. The page is measured at most 15 times a second; the eye glides in between */
@@ -186,11 +185,11 @@ export function start(host: Host, first: C.Effects): Extra {
   const busy = () => (host.now().open?.state ?? "idle") !== "idle" || !!facts.job;
 
   /** The line to your pointer. The frame goes around the arrow, whose tip is the pointer, or around a text cursor.
-      It is as strong as the iris is sure: it steps back when you are not using the pointer, and while the eye looks at its work */
+      It is bright while the iris looks at your pointer, and steps back when the eye looks at you or at its work */
   function drawLeash(dt: number) {
     if (!eye) return;
     const on = pointer && fx.pointer && !mind.still && !drag && mind.pose.open > 0.1;
-    leash.to(on ? { x: pointer!.x - (pointer!.text ? 12 : 8), y: pointer!.y - (pointer!.text ? 13 : 6), w: 24, h: 26 } : null, pupil(), 0, dt, resting && mind.look === "pointer" ? 1 : 0.45);
+    leash.to(on ? { x: pointer!.x - (pointer!.text ? 12 : 8), y: pointer!.y - (pointer!.text ? 13 : 6), w: 24, h: 26 } : null, pupil(), 0, dt, mind.look === "pointer" ? 1 : 0.45);
   }
 
   const alive = () => !gone && !!eye && !document.hidden;
@@ -348,10 +347,9 @@ export function start(host: Host, first: C.Effects): Extra {
       drag.now = drag.size ? { ...from, w: clamp(from.w + Math.max(dx, dy * 1.6), SMALLEST, Math.min(LARGEST, innerWidth - from.x)) } : { x: from.x + dx, y: from.y + dy, w: from.w };
       return settle();
     }
+    const moved = !pointer || x !== pointer.x || y !== pointer.y; // the system also reports a pointer that only lies there
     if (!pointer || t !== under) { under = t; pointer = { x, y, w: 0, h: 0, text: !!t && /text|resize|crosshair/.test(getComputedStyle(t).cursor) }; } else Object.assign(pointer, { x, y });
     seen = pointer;
-    clearTimeout(resting);
-    resting = window.setTimeout(() => { resting = 0; wake(0); }, 3500);
     next(leash, () => {
       if (!pointer || gone) return;
       corner.toggleAttribute("data-on", within(pointer.x, pointer.y, 14));
@@ -359,7 +357,7 @@ export function start(host: Host, first: C.Effects): Extra {
       if (alive()) drawLeash(14);
     });
     mind.led = fx.pointer;
-    mind.feel(within(x, y, 30) ? "near" : "move", performance.now());
+    if (moved) mind.feel(within(x, y, 30) ? "near" : "move", performance.now());
     wake(); // the iris goes with the line; see tick() for how many pictures that takes
   };
   addEventListener("pointermove", track, quiet);
@@ -478,7 +476,7 @@ export function start(host: Host, first: C.Effects): Extra {
       close();
       for (const el of offers.keys()) clear(el);
       forget();
-      for (const t of [timer, resting, scrolled]) clearTimeout(t);
+      for (const t of [timer, scrolled]) clearTimeout(t);
       clearInterval(clock);
       sizes.disconnect();
       pages.disconnect();

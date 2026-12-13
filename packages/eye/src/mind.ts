@@ -83,6 +83,8 @@ export type MoodName = keyof typeof moods;
 const steps: Record<string, MoodName> = { read_file: "reading", list_dir: "reading", search: "reading", write_file: "editing", edit_file: "editing", run_command: "running", fetch_url: "reaching" };
 /** How long it rests before it gets tired, and sleeps (ms) */
 const TIRED = 75_000, ASLEEP = 83_000;
+/** Your pointer rests this long, and the eye looks at you instead. While it has work, it goes back to that sooner (ms) */
+const STARE = 3000, BACK = 1200;
 const ease = (t: number) => t * t * (3 - 2 * t);
 
 export class Mind {
@@ -204,14 +206,15 @@ export class Mind {
       if (m.blink && life) at.blink = now + 160;
     }
 
-    // Where to look. Your pointer comes first: while it moves, whatever else goes on, and for good when nothing else does.
-    // Only reading is not interrupted
-    const free = name === "idle" || name === "quiet", led = this.led && !this.still && name !== "along" && name !== "scan" && (free || now - at.move < 1200);
-    if (name === "idle" && life && !led && now >= at.nextGlance) {
+    // Where to look. Your pointer comes first while it moves, whatever else goes on; only reading is not interrupted.
+    // When it rests, the eye looks straight at you, and nothing but a movement or work makes it look away
+    const free = name === "idle" || name === "quiet", patience = free ? STARE : BACK, fresh = now - at.move < patience;
+    const led = this.led && !this.still && name !== "along" && name !== "scan" && fresh;
+    if (name === "idle" && life && !this.led && now >= at.nextGlance) {
       if (at.nextGlance) [this.glance, at.glance] = [(["box", "head", "tail"] as const)[Math.floor(this.random() * 3)], now + 600 + this.random() * 900];
       at.nextGlance = now + 9000 + this.random() * 15_000;
     }
-    this.look = led || (name === "idle" && life && now - at.move < 2400) ? "pointer" : name === "idle" && life && now < at.glance ? this.glance : m.look;
+    this.look = led || (name === "idle" && life && fresh) ? "pointer" : name === "idle" && life && !this.led && now < at.glance ? this.glance : name === "quiet" && !fresh ? "you" : m.look;
     if (!m.stir || this.still || led) this.shift = [0, 0];
     else if (now >= at.stir) {
       this.shift = [(this.random() - 0.5) * 2 * m.stir[0], (this.random() - 0.5) * m.stir[0]];
@@ -249,7 +252,7 @@ export class Mind {
 
     if (moving) return 0;
     if (shut) return Infinity;
-    const next = [this.flash?.until ?? 0, m.stir ? at.stir : 0, life && !shut ? at.nextBlink : 0, life && name === "idle" ? at.nextGlance : 0];
+    const next = [this.flash?.until ?? 0, m.stir ? at.stir : 0, life && !shut ? at.nextBlink : 0, life && name === "idle" ? at.nextGlance : 0, fresh ? at.move + patience : 0];
     // a slow turn of the iris needs few pictures: a new one whenever its edge has moved by about half a pixel
     return m.turn && !this.still ? Math.min(120, 14 / Math.abs(m.turn)) : Math.max(8, Math.min(1000, ...next.filter((t) => t > now).map((t) => t - now)));
   }
