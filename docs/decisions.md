@@ -389,3 +389,15 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **It doesn't open just any folder.** A terminal often starts in the personal folder. Working there would hand all of it to the sandbox's account, so that folder, whole drives, system folders and the app's own folder are refused before anything is touched.
 - **`abl` says what it is:** directional ablation as in Heretic, done by our own Studio. The old profile is kept, and cancelling leaves nothing behind. For that the capture tool now ends with the build that started it (`studio.rs`), also in the desktop app.
 - **The name** is in one file, and the large letters are drawn from it.
+
+## D-032 · The command line and the desktop app are installed separately
+
+- **Date:** 2026-12-13
+- **Status:** Accepted
+- **Why:** Some people want a window, some a terminal, and neither should have to take the other. They were already separate programs on one core, but there was only a common folder for developers.
+- **Decision:** `scripts/package.ps1` makes one complete package for each: the program, the sandbox helper, the Studio's tool, the refusal profiles and the licence texts. One script installs, updates and removes whichever package it lies in. Both use `%LOCALAPPDATA%\LocalCodingAgent`, so installed side by side they share everything without being told.
+- **Removing never touches data,** and says where it is. The sandbox's accounts belong to both programs; the installer points them out when the last one goes.
+- **Found while packaging,** all of which worked on the development computer and would have failed or embarrassed elsewhere:
+  - The command line and the sandbox helper needed the C runtime of Visual Studio, which a fresh Windows doesn't have. It is built in now, as Tauri does it for the desktop app; `scripts/imports.py` checks every package for it. The model engine needs it too, so the installer offers Microsoft's own package.
+  - The compiler had written the user name of the development computer into the programs hundreds of times, as paths of source files. Packages are built with neutral paths, and packaging stops if a trace is left.
+- **Not done:** signing, and updates that come by themselves. Both need a name and a place to publish first.

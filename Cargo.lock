@@ -18,6 +18,7 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
+ "static_vcruntime",
  "sysinfo",
  "tokio",
  "unicode-width",
@@ -51,6 +52,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "static_vcruntime",
  "windows-sys 0.59.0",
 ]
 

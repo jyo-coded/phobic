@@ -22,7 +22,7 @@
 5. A refusal check judged by a model instead of phrases.
 6. A gap in the rules, found on 2026-12-13 by the smoke test and older than the second look: commands on the list of harmless ones (`echo`, `type`, `new-item`, `git commit`, `git stash` and others) are allowed without a look at their target. So `echo x > main.py` gets through in *Plan only* and *Ask first*, and `echo x > C:\…` is called "in your project". Outside the project the enforced sandbox stops it; inside the project, or without the sandbox, nothing does. The rule belongs in `policy.rs`: a command that redirects, creates or commits is a change, and every path in it is judged like the path of a file tool.
 
-**Next ideas, by value:** a larger test suite for the agent; connecting tools through MCP; an installer with automatic updates and signed binaries; reading other opened projects closed on Windows; licence texts shipped with the app.
+**Next ideas, by value:** a larger test suite for the agent; connecting tools through MCP; signed packages and automatic updates (installers for the command line and the desktop app exist, each on its own); reading other opened projects closed on Windows.
 
 Each phase ends with a gate: measured results recorded in [benchmarks.md](benchmarks.md) and a short review. No phase starts on top of an unproven assumption.
 

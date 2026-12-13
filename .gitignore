@@ -19,3 +19,6 @@ dist/
 # The interface build
 crates/desktop/ui/dist/
 crates/desktop/ui/pack/
+
+# Packages for other computers
+/release/

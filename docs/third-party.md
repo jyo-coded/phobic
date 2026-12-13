@@ -4,7 +4,7 @@ Written by `scripts/licences.py`; run it again after changing dependencies. The 
 
 514 Rust libraries and 8 web libraries. Licences by count: MIT OR Apache-2.0 (242), MIT (128), Apache-2.0 OR MIT (53), Unlicense OR MIT (19), Zlib OR Apache-2.0 OR MIT (18), Unicode-3.0 (18), MPL-2.0 (5), Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (5).
 
-Every one allows closed-source, commercial use. Before the first sale, the licence texts themselves have to ship with the app (the notice obligation of MIT, BSD and Apache-2.0).
+Every one allows closed-source, commercial use. The licence texts themselves ship with each package as `LICENCES.txt` (the notice obligation of MIT, BSD and Apache-2.0); `scripts/package.ps1` writes them.
 
 ## Rust
 

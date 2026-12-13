@@ -1,13 +1,10 @@
 # The command line
 
-The coding agent in a terminal. It sits on the same core as the desktop app: the same models, sessions, settings, guard, sandbox and refusal switch. A session begun here goes on in the window, and the other way round. The name `agent` is temporary; `crates/cli/src/brand.rs` is the one place to change it, and the large letters are drawn from it.
+The coding agent in a terminal. It sits on the same core as the desktop app: the same models, sessions, settings, guard, sandbox and refusal switch. A session begun here goes on in the window, and the other way round. It doesn't need the desktop app, and the desktop app doesn't need it: install one, the other, or both.
 
 ## Start
 
-```powershell
-.\scripts\make-cli.ps1        # builds it into dist\
-.\scripts\install-cli.ps1     # makes `agent` and `abl` work in every terminal; -Remove takes it away again
-```
+Unpack `agent-cli-…-windows-x64.zip` and double-click `Install.cmd`. It needs no admin rights. Open a new terminal, go to any project folder, and type `agent`. Windows' list of installed apps removes it again; your sessions, settings and models stay.
 
 | | |
 |---|---|
@@ -197,4 +194,4 @@ Nothing a model, a file or a program writes can control the terminal: escape seq
 
 ## Where its data is
 
-`AGENT_HOME`, else the folder named in a file `agent.home` beside the program, else a folder `home` beside it if there is a file `portable`, else `%LOCALAPPDATA%\LocalCodingAgent`. `make-cli.ps1` writes `agent.home` so that it shares the data of the desktop app in the same repository.
+`AGENT_HOME`, else the folder named in a file `agent.home` beside the program, else a folder `home` beside it if there is a file `portable`, else `%LOCALAPPDATA%\LocalCodingAgent`. The installed desktop app uses that last folder too, so the two share everything without any setup. To share the data of a portable copy of the desktop app instead, write the path of its `home` folder into `agent.home`; updates keep that file.

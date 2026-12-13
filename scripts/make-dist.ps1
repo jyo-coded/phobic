@@ -1,4 +1,5 @@
-# Builds release binaries and assembles a portable app folder in dist\.
+# Builds release binaries and assembles a portable app folder in dist\, with both programs, for working on them.
+# What other people install is made by package.ps1.
 #
 #   .\scripts\make-dist.ps1                 build + assemble
 #   .\scripts\make-dist.ps1 -SeedDev        also reuse the engine and model already in .dev\ (no downloads):
@@ -40,6 +41,7 @@ if (Test-Path "$root\.dev\build\capture.exe") {
     New-Item -ItemType Directory -Force "$dist\tools" | Out-Null
     Copy-Item "$root\.dev\build\capture.exe" "$dist\tools\" -Force
 }
+Set-Content "$dist\abl.cmd" '@"%~dp0agent.exe" abl %*' -Encoding ascii
 Set-Content -Path "$dist\portable" -Value 'Keep all data in .\home next to the app.' -Encoding utf8
 
 if ($SeedDev) {

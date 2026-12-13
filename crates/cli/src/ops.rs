@@ -72,7 +72,7 @@ impl Target {
 /// The model in use, an installed one by name, or a `.gguf` file.
 pub async fn target(words: &str) -> Result<Target> {
     if words.trim().is_empty() {
-        return library::current().map(Target::of).context("Choose a model first: /models");
+        return library::current().map(Target::of).context("Choose a model first: `agent models` in a shell, /models in a session.");
     }
     let file = Path::new(words.trim().trim_matches('"'));
     if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf")) {

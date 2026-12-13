@@ -9,6 +9,23 @@ A coding agent that runs entirely on your computer, as a desktop app and on the 
 
 Private, early-stage project. There is no product name yet and no public repository.
 
+## Install it: the command line, the desktop app, or both
+
+```powershell
+.\scripts\package.ps1                # both; or -Only cli, -Only desktop
+```
+
+makes two packages in `release\`. Each is complete without the other:
+
+| Package | What you get | Size |
+|---|---|---|
+| `agent-cli-…-windows-x64.zip` | `agent` and `abl` in every terminal | 10 MB |
+| `agent-desktop-…-windows-x64.zip` | **Local Coding Agent** in the start menu | 12 MB |
+
+Unpack one and double-click `Install.cmd`: no admin rights, nothing outside of your own user account. If both are installed they share sessions, settings and models. Windows' list of installed apps removes either one; the other and your data stay. On a computer without Microsoft's C++ runtime (the model engine needs it) or WebView2 (the window needs it), the installer says so and offers to get them from Microsoft.
+
+The packages aren't signed yet, so Windows may warn when a downloaded one is started. `.\scripts\test-install.ps1` installs, updates and removes both in folders made for it.
+
 ## Try it
 
 On this machine a ready-to-run copy is in `dist\`. It keeps all its data in `dist\home`.
@@ -17,7 +34,7 @@ On this machine a ready-to-run copy is in `dist\`. It keeps all its data in `dis
 |---|---|
 | Desktop app | `dist\agent-desktop.exe`, or the desktop shortcut **Local Coding Agent** |
 | Demo | `.\scripts\demo.ps1 -Run` opens a fresh copy of a small broken project and gives the agent the task |
-| Command line | `dist\agent.exe` in any project folder. An interactive interface with the same features, settings, sessions and loaded model as the app: [docs/cli.md](docs/cli.md). `scripts\install-cli.ps1` makes `agent` and `abl` work in every terminal |
+| Command line | `dist\agent.exe` in any project folder. An interactive interface with the same features, settings, sessions and loaded model as the app: [docs/cli.md](docs/cli.md). |
 | Start fresh | Delete `dist\home\settings.json` to walk through the first-start setup again |
 
 Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes and activity, `Ctrl+B` sidebar, `@` mention a file, `/` commands, `Esc` stop. Drag the edge of the sidebar to make it wider; double-click it for the usual width.
