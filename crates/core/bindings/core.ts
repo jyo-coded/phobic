@@ -13,6 +13,11 @@ label: string,
  */
 about: string, 
 /**
+ * Its author says that refusals were taken out, so there is an original that still has them. Otherwise only our test
+ * noticed something, and it may well be the original itself
+ */
+declared: boolean, 
+/**
  * Share of our test questions it refused, if that was measured
  */
 refuses: number | null, 

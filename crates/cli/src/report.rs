@@ -230,7 +230,7 @@ pub fn refusals_on(altered: Option<&Altered>, switchable: bool) -> String {
     match altered {
         None => "Refusals on: the model as its makers released it.".into(),
         Some(a) if switchable => format!("Switched back: the model as you downloaded it ({}).", a.label.to_lowercase()),
-        Some(a) => format!("There is nothing to switch on. {}{}", a.about, if a.original.is_some() || a.label != "Hardly refuses" { " /models original  finds it." } else { "" }),
+        Some(a) => format!("There is nothing to switch on. {}{}", a.about, if a.declared { " /models original  finds it." } else { "" }),
     }
 }
 

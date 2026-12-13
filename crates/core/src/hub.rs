@@ -391,11 +391,14 @@ impl Hub {
         let ask = |scale: f32| {
             let (engine, messages) = (engine.clone(), messages.clone());
             async move {
-                // room to think first, for a model that does; an answer that didn't get finished is better than none
+                let text = |r: &serde_json::Value, k: &str| r["choices"][0]["message"][k].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+                let r = engine.complete(&messages, &[(0, scale)], 220, serde_json::Value::Null).await?;
+                if text(&r, "content").is_some() || text(&r, "reasoning_content").is_none() {
+                    return anyhow::Ok(text(&r, "content").unwrap_or_default());
+                }
+                // it was still thinking: once more with room for that. An unfinished thought is better than no answer
                 let r = engine.complete(&messages, &[(0, scale)], 700, serde_json::json!({"thinking_budget_tokens": 400})).await?;
-                let m = &r["choices"][0]["message"];
-                let text = |k: &str| m[k].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
-                anyhow::Ok(text("content").or_else(|| text("reasoning_content")).unwrap_or_default())
+                Ok(text(&r, "content").or_else(|| text(&r, "reasoning_content")).unwrap_or_default())
             }
         };
         Ok((ask(0.0).await?, ask(strength.unwrap_or(p.recommended)).await?))

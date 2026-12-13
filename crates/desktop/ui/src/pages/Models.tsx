@@ -68,7 +68,7 @@ export function Models() {
       <div class="do">
         <Show when={getting() === p.m.id} fallback={
           <Show when={p.m.installed} fallback={<button class="btn" disabled={!!getting() || !p.m.placement || !p.m.fits_disk} onClick={() => install(p.m)}><Icon name="download" small />Download</button>}>
-            <Show when={p.m.altered}><button class="btn quiet" onClick={() => showOriginal(p.m.id)}>Get the original</button></Show>
+            <Show when={p.m.altered?.declared}><button class="btn quiet" onClick={() => showOriginal(p.m.id)}>Get the original</button></Show>
             <Show when={!p.m.in_use}><button class="btn" onClick={() => use(p.m)}>Use</button></Show>
             <button class="icon" aria-label={`Remove ${p.m.name}`} data-tip="Remove" onClick={() => remove(p.m)}><Icon name="trash-2" small /></button>
           </Show>

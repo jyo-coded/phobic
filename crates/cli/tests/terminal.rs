@@ -86,6 +86,10 @@ fn serve(mut s: TcpStream, name: &str) {
         }
     }
     let _ = write!(s, "data: {}\n\ndata: [DONE]\n\n", json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}));
+    // the other side hangs up first, so nothing that is still on its way gets lost
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = r.read(&mut [0; 16]);
 }
 
 // -------------------------------------------------------------------- the terminal
@@ -294,7 +298,7 @@ fn asks_before_a_change_and_takes_it_back() {
     s.typed("not now");
     s.press("\r");
     s.until("you said no to");
-    s.until("── ");
+    s.until("tokens read"); // the line that closes a turn; its rule alone looks like the frame of a question
     assert!(lab.file("new.txt").is_none());
 
     s.send("WRITE it now");
@@ -302,7 +306,7 @@ fn asks_before_a_change_and_takes_it_back() {
     s.press("y");
     s.until("you allowed");
     s.wait("the file", |_| lab.file("new.txt").is_some());
-    s.wait("the end", |t| t.matches("── ").count() >= 2);
+    s.wait("the end", |t| t.matches("tokens read").count() >= 2);
     s.send("/undo");
     s.until("Taken back: new.txt");
     assert!(lab.file("new.txt").is_none());

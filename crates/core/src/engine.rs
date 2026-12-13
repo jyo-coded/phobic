@@ -615,7 +615,13 @@ impl Engine {
         let mut buf: Vec<u8> = Vec::new();
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            buf.extend_from_slice(&chunk?);
+            match chunk {
+                Ok(c) => buf.extend_from_slice(&c),
+                // It had said that it was finished, so the answer is whole. Only the goodbye was cut off, which security
+                // software does now and then to programs it doesn't know yet.
+                Err(_) if !result.finish_reason.is_empty() => break,
+                Err(e) => return Err(e).context("the connection to the engine was cut in the middle of the answer"),
+            }
             // whole lines only: a character may be split between two network chunks
             while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
                 let line = String::from_utf8_lossy(&buf[..pos]).trim().to_string();

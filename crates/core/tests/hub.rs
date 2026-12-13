@@ -21,6 +21,8 @@ enum Say {
     Call(&'static str, Value),
     /// Starts to answer and never finishes
     Hang,
+    /// Answers, and the connection is torn instead of closed: after it said that it is finished, or before
+    Torn(&'static str, bool),
 }
 
 #[derive(Clone)]
@@ -93,6 +95,13 @@ impl Fake {
                 let (a, b) = { let t = args.to_string(); let cut = t.len() / 2; let cut = (0..=cut).rev().find(|i| t.is_char_boundary(*i)).unwrap(); (t[..cut].to_string(), t[cut..].to_string()) };
                 let _ = s.write_all(event(json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c", "function": {"name": name, "arguments": a}}]}}]})).as_bytes()).await;
                 let _ = s.write_all(event(json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": b}}]}, "finish_reason": "tool_calls"}]})).as_bytes()).await;
+            }
+            Say::Torn(t, finished) => {
+                let _ = s.write_all(event(json!({"choices": [{"delta": {"content": t}, "finish_reason": finished.then_some("stop")}]})).as_bytes()).await;
+                let _ = s.flush().await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let _ = s.set_zero_linger();
+                return;
             }
             Say::Hang => {
                 let _ = s.write_all(event(json!({"choices": [{"delta": {"content": "I am thinking about it"}}]})).as_bytes()).await;
@@ -335,4 +344,13 @@ async fn a_model_without_refusals_gets_the_strict_rules() {
         lab.hub.answer(id, Answer::no());
         assert!(lab.finished().await);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_torn_connection_spoils_only_an_unfinished_answer() {
+    let mut lab = Lab::new("torn", vec![Say::Torn("All of it.", true), Say::Torn("Only a p", false)]).await;
+    assert!(lab.turn("one").await, "{:?}", lab.bodies().await);
+    assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Assistant { text } if text == "All of it.")));
+    assert!(!lab.turn("two").await);
+    assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Notice { text, .. } if text.contains("cut in the middle"))), "{:?}", lab.bodies().await);
 }

@@ -79,7 +79,7 @@ function Refusals() {
       return [
         { title: a.about },
         ...(outside ? [] : [
-          { label: "Get the original", more: a.original ?? "Looks up what it was made from.", icon: "download", run: () => showOriginal(app.status!.model!) },
+          ...(a.declared ? [{ label: "Get the original", more: a.original ?? "Looks up what it was made from.", icon: "download", run: () => showOriginal(app.status!.model!) }] : []),
           { label: "Test how often it refuses", icon: "flask-conical", run: () => set("page", "studio") },
         ] as MenuItem[]),
       ];

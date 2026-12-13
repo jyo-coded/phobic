@@ -685,7 +685,10 @@ fn nothing_to_switch(a: &mut App, x: Altered, external: bool) {
         return show(a, l);
     }
     let some = x.refuses.is_some_and(|r| r > agentcore::refusals::HARDLY);
-    let mut rows = vec![Row::new("original", "Get the original").about(x.original.unwrap_or_else(|| "looks up what it was made from".into())), Row::new("test", "Test how often it refuses").about("about a minute")];
+    let mut rows = vec![Row::new("test", if x.refuses.is_some() { "Test again how often it refuses" } else { "Test how often it refuses" }).about("about a minute")];
+    if x.declared {
+        rows.insert(0, Row::new("original", "Get the original").about(x.original.unwrap_or_else(|| "looks up what it was made from".into())));
+    }
     if some {
         rows.push(Row::new("abl", "Take out the rest").about("with an abliteration file; what is left can then be switched"));
     }
@@ -822,7 +825,7 @@ fn choose(a: &mut App, id: String) {
                     a.go(async move { hub.unload().await }, move |a, _| {
                         note(a, format!("{name} answers from now on. It loads when you type."));
                         if let Some(x) = &s.altered {
-                            let l = Line::of("! ", a.look.s(a.look.ember).bold()).add(format!("{} Running code and new sites ask first with it. /models original  finds the one it was made from.", x.about), a.look.quiet());
+                            let l = Line::of("! ", a.look.s(a.look.ember).bold()).add(format!("{} Running code and new sites ask first with it.{}", x.about, if x.declared { " /models original  finds the one it was made from." } else { "" }), a.look.quiet());
                             a.say(l.wrap(a.width(), 2));
                         }
                         if a.session.is_some() {
@@ -1134,7 +1137,7 @@ fn abl_menu(a: &mut App, hw: Hardware, t: Target) {
         about.push(Line::of(format!("  It has one: strength {}.", p.recommended), a.look.text()).add(format!(" {}", p.method), a.look.dim()));
     }
     let mut rows = vec![];
-    if t.altered.is_some() && t.id.is_some() {
+    if t.altered.as_ref().is_some_and(|x| x.declared) && t.id.is_some() {
         rows.push(Row::new("original", "Get the original model").about("it still has its refusals"));
     }
     rows.push(Row::new("build", if has.is_some() { "Build it again here" } else { "Build it here" }).about("5 to 20 minutes on a graphics card, without the internet"));

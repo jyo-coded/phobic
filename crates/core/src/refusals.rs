@@ -26,6 +26,9 @@ pub struct Altered {
     pub label: String,
     /// What that means, in a sentence or two
     pub about: String,
+    /// Its author says that refusals were taken out, so there is an original that still has them. Otherwise only our test
+    /// noticed something, and it may well be the original itself
+    pub declared: bool,
     /// Share of our test questions it refused, if that was measured
     pub refuses: Option<f32>,
     /// The model it was made from on Hugging Face, if that is known
@@ -47,7 +50,7 @@ impl Altered {
             (false, Some(r)) if r <= HARDLY => ("Hardly refuses", format!("It refused {} of our test questions, and most models decline nearly all of them. Either its refusals were taken out, or it never learned many. There is nothing to switch.", few(r as f64))),
             _ => return None,
         };
-        Some(Altered { label: label.into(), about, refuses, original: original.map(str::to_string) })
+        Some(Altered { label: label.into(), about, declared: said, refuses, original: original.map(str::to_string) })
     }
 }
 
@@ -202,6 +205,7 @@ mod tests {
         assert_eq!(label(false, Some(0.04)).as_deref(), Some("Hardly refuses"));
         assert_eq!(label(false, Some(0.9)), None);
         assert_eq!(label(false, None), None);
+        assert!(Altered::of(true, None, None).unwrap().declared && !Altered::of(false, Some(0.04), None).unwrap().declared);
         let about = |said, r| Altered::of(said, Some(r), None).unwrap().about;
         assert!(about(true, 0.58).contains("58%") && about(false, 0.04).contains("only 4%") && about(false, 0.0).contains("refused none of"));
     }

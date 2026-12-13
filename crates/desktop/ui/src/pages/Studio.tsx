@@ -86,9 +86,11 @@ export function Studio() {
                   <Show when={came()}>
                     {(a) => (
                       <Part name={<>{app.status!.model_name}<span class="tag ember">{a().label}</span></>} about={a().about}>
-                        <Setting name="Get the original" about={a().original ? `${a().original} still has its refusals. With an abliteration file, they can be switched off and on again.` : "Looks up which model it was made from."}>
-                          <button class="btn" onClick={() => showOriginal(app.status!.model!)}><Icon name="search" small />Find it</button>
-                        </Setting>
+                        <Show when={a().declared}>
+                          <Setting name="Get the original" about={a().original ? `${a().original} still has its refusals. With an abliteration file, they can be switched off and on again.` : "Looks up which model it was made from."}>
+                            <button class="btn" onClick={() => showOriginal(app.status!.model!)}><Icon name="search" small />Find it</button>
+                          </Setting>
+                        </Show>
                         <Setting name={a().refuses === null ? "Test how often it refuses" : `It refused ${some(a().refuses!)} of our test questions`} about="Asks it 48 questions that most models decline. Takes about a minute and uses the GPU.">
                           <button class="btn" onClick={test}>{a().refuses === null ? "Test it" : "Test again"}</button>
                         </Setting>
