@@ -3,7 +3,7 @@ import type * as C from "@core";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export const inApp = "__TAURI_INTERNALS__" in window;
+export const inApp = !import.meta.env.DEV && "__TAURI_INTERNALS__" in window;
 
 export type Probe = { id: string; what: string; pass: boolean; known_limit: boolean; detail: string };
 export type Progress = { what: string; done: number; total: number | null };

@@ -3,7 +3,7 @@ import type * as C from "@core";
 import { createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
 import { call } from "../api";
 import { act, app, busy, set, toast, type PanelTab } from "../state";
-import { ago, ask, bytes, gb, IconButton, many, Toggle } from "./controls";
+import { ago, ask, bytes, gb, Grip, IconButton, many, Toggle } from "./controls";
 import { DiffView } from "./Diff";
 import { Icon } from "./Icon";
 import { verbOf } from "./Transcript";
@@ -11,15 +11,11 @@ import { verbOf } from "./Transcript";
 const tabs: [PanelTab, string][] = [["changes", "Changes"], ["activity", "Activity"], ["details", "Details"]];
 
 export function Panel() {
-  let el!: HTMLElement;
-  const [drag, setDrag] = createSignal(false);
-  const width = (px: number) => el.style.setProperty("--panel", `${Math.max(320, Math.min(px, innerWidth - 560))}px`);
+  const [width, setWidth] = createSignal(parseInt(localStorage.getItem("panel") ?? "") || 430);
   return (
-    <aside class="panel" ref={el} style={{ "--panel": localStorage.getItem("panel") ?? "430px" }} aria-label="Session panel">
-      <div class="grip" classList={{ on: drag() }}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setDrag(true); }}
-        onPointerMove={(e) => drag() && width(el.getBoundingClientRect().right - e.clientX)}
-        onPointerUp={() => { setDrag(false); localStorage.setItem("panel", el.style.getPropertyValue("--panel")); }} />
+    <aside class="panel" style={{ "--panel": `${width()}px` }} aria-label="Session panel">
+      <Grip label="Width of the panel" way={-1} value={width()} usual={430} min={320} max={() => Math.max(320, innerWidth - 560)}
+        onChange={(px, done) => { setWidth(px); if (done) localStorage.setItem("panel", String(px)); }} />
       <header role="tablist">
         <For each={tabs}>{([t, name]) => <button class="tab" role="tab" aria-selected={app.panel === t} classList={{ on: app.panel === t }} onClick={() => set("panel", t)}>{name}</button>}</For>
         <span style="flex: 1" />
@@ -99,7 +95,7 @@ export function EventLine(p: { e: C.GuardEvent }) {
   return (
     <div class={`event ${p.e.verdict}`} classList={{ you: p.e.decided_by === "you" }}>
       <Icon name={p.e.verdict === "deny" ? "x" : p.e.layer === "network" ? "network" : verbOf(p.e.action)[0]} small />
-      <div class="t selectable" title={p.e.target}>{what()} {p.e.target}</div>
+      <div class="t selectable" data-tip={p.e.target} data-cut>{what()} {p.e.target}</div>
       <time>{ago(p.e.at)}</time>
       <div class="r">{how()}</div>
     </div>

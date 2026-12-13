@@ -23,7 +23,12 @@ if (-not $NoBuild) {
 }
 
 New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\tools", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
-Copy-Item "$root\target\release\agent.exe", "$root\target\release\agent-desktop.exe" $dist -Force
+foreach ($exe in 'agent.exe', 'agent-desktop.exe') {
+    $to = Join-Path $dist $exe
+    Remove-Item "$to.old" -ErrorAction SilentlyContinue
+    # A running program can't be replaced, but moved aside: it goes on as it is until it is closed
+    try { Copy-Item "$root\target\release\$exe" $to -Force } catch { Move-Item $to "$to.old" -Force; Copy-Item "$root\target\release\$exe" $to; Write-Host "$exe is running: the new one is used after the next start" }
+}
 Copy-Item "$root\assets\profiles\*" "$dist\profiles\" -Force
 Copy-Item "$root\target\release\agent-sandbox.exe" "$dist\tools\" -Force
 # optional packages, to install from Settings. Only the ones this build knows

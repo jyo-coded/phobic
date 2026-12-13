@@ -15,11 +15,14 @@ export type Tone = "ok" | "need" | "bad" | "ember";
 
 type Mood = {
   look: Look;
+  /** 0.5 is at ease: a hunter keeps its eyes half shut, and narrows them to look closer */
   lid: number;
   pupil: number;
-  /** 1: the pupil is a block, like a cursor, because something is being written or run */
+  /** 1: the pupil is a bar, like a cursor, because something is being written or run */
   block?: number;
   tone?: Tone;
+  /** How brightly the iris burns; 1 as usual */
+  fire?: number;
   /** Small restless movements: how far, and how long between them in ms */
   stir?: [number, number];
   /** Turn of the iris in radians per second */
@@ -34,58 +37,57 @@ type Mood = {
 
 export const moods = {
   // at rest
-  idle: { look: "you", lid: 0.94, pupil: 0.5 },
-  typing: { look: "box", lid: 1, pupil: 0.62 },
-  quiet: { look: "pointer", lid: 0.5, pupil: 0.35 },
-  drowsy: { look: "down", lid: 0.34, pupil: 0.3 },
-  asleep: { look: "down", lid: 0, pupil: 0.3 },
-  gone: { look: "down", lid: 0, pupil: 0.3 },
+  idle: { look: "you", lid: 0.5, pupil: 0.3 },
+  typing: { look: "box", lid: 0.6, pupil: 0.42, fire: 1.1 },
+  quiet: { look: "pointer", lid: 0.4, pupil: 0.2, fire: 0.85 },
+  drowsy: { look: "down", lid: 0.2, pupil: 0.2, fire: 0.65 },
+  asleep: { look: "down", lid: 0, pupil: 0.2, fire: 0.5 },
   // the agent works
-  scan: { look: "words", lid: 1.05, pupil: 0.4 },
-  along: { look: "words", lid: 1, pupil: 0.45 },
-  queued: { look: "side", lid: 0.66, pupil: 0.4 },
-  loading: { look: "down", lid: 0.42, pupil: 0.25, turn: 0.5 },
-  thinking: { look: "away", lid: 0.84, pupil: 0.34, stir: [0.3, 1100], turn: 0.45 },
-  writing: { look: "tail", lid: 1, pupil: 0.46, block: 1, turn: 0.12 },
-  drafting: { look: "step", lid: 0.9, pupil: 0.4, block: 1, turn: 0.25 },
-  reading: { look: "step", lid: 0.92, pupil: 0.36, stir: [0.5, 170] },
-  editing: { look: "step", lid: 0.78, pupil: 0.3, block: 1, tone: "ok" },
-  running: { look: "step", lid: 0.96, pupil: 0.5, block: 1, turn: 0.6 },
-  reaching: { look: "step", lid: 1.08, pupil: 0.85, turn: 0.9 },
-  checking: { look: "step", lid: 0.7, pupil: 0.28, stir: [0.2, 420], turn: 0.3 },
+  scan: { look: "words", lid: 0.66, pupil: 0.14, fire: 1.2 },
+  along: { look: "words", lid: 0.6, pupil: 0.16, fire: 1.2 },
+  queued: { look: "side", lid: 0.4, pupil: 0.3, fire: 0.85 },
+  loading: { look: "down", lid: 0.32, pupil: 0.14, turn: 0.5, fire: 0.8 },
+  thinking: { look: "away", lid: 0.48, pupil: 0.18, stir: [0.3, 1100], turn: 0.45, fire: 1.1 },
+  writing: { look: "tail", lid: 0.56, pupil: 0.28, block: 1, turn: 0.12, fire: 1.2 },
+  drafting: { look: "step", lid: 0.52, pupil: 0.24, block: 1, turn: 0.25, fire: 1.2 },
+  reading: { look: "step", lid: 0.54, pupil: 0.14, stir: [0.5, 170], fire: 1.15 },
+  editing: { look: "step", lid: 0.42, pupil: 0.2, block: 1, fire: 1.45 },
+  running: { look: "step", lid: 0.58, pupil: 0.3, block: 1, turn: 0.6, fire: 1.25 },
+  reaching: { look: "step", lid: 0.74, pupil: 0.75, turn: 0.9, fire: 1.2 },
+  checking: { look: "step", lid: 0.42, pupil: 0.12, stir: [0.2, 420], turn: 0.3, fire: 1.15 },
   // longer work outside of a conversation
-  operating: { look: "step", lid: 0.82, pupil: 0.24, tone: "ember", turn: 1.3 },
-  fetching: { look: "step", lid: 0.94, pupil: 0.4, turn: 0.5 },
-  probing: { look: "step", lid: 1.06, pupil: 0.3, stir: [0.7, 300] },
+  operating: { look: "step", lid: 0.5, pupil: 0.14, tone: "ember", turn: 1.3, fire: 1.4 },
+  fetching: { look: "step", lid: 0.56, pupil: 0.3, turn: 0.5 },
+  probing: { look: "step", lid: 0.7, pupil: 0.14, stir: [0.7, 300], fire: 1.2 },
   // it needs you, and waits without fidgeting
-  ask: { look: "ask", lid: 1.14, pupil: 0.8, tone: "need" },
+  ask: { look: "ask", lid: 0.88, pupil: 0.7, tone: "need", fire: 1.2 },
   // something happened
-  greet: { look: "head", lid: 1, pupil: 0.6, hold: 1100 },
-  passed: { look: "step", lid: 0.72, pupil: 0.6, tone: "ok", blink: true, hold: 1300 },
-  failed: { look: "step", lid: 0.5, pupil: 0.24, tone: "bad", hold: 1500 },
-  flinch: { look: "step", lid: 0.12, pupil: 0.1, tone: "bad", hold: 240, then: "refused" },
-  refused: { look: "step", lid: 0.8, pupil: 0.2, tone: "bad", hold: 1900 },
-  link: { look: "side", lid: 1.1, pupil: 0.9, tone: "ok", hold: 700 },
-  declined: { look: "down", lid: 0.46, pupil: 0.4, hold: 2000 },
-  done: { look: "tail", lid: 1, pupil: 0.62, blink: true, hold: 1500 },
-  stopped: { look: "box", lid: 0.6, pupil: 0.4, hold: 1000 },
-  undone: { look: "head", lid: 0.9, pupil: 0.5, turn: -7, hold: 900 },
-  unlocked: { look: "you", lid: 1.2, pupil: 1, tone: "ember", turn: 5, hold: 1500 },
-  locked: { look: "you", lid: 0.8, pupil: 0.2, turn: -5, blink: true, hold: 1000 },
-  poked: { look: "pointer", lid: 1.18, pupil: 0.95, blink: true, hold: 1400 },
-  noticed: { look: "note", lid: 1, pupil: 0.5, hold: 1200 },
-  ready: { look: "you", lid: 1.1, pupil: 0.8, tone: "ok", blink: true, hold: 1800 },
+  greet: { look: "head", lid: 0.64, pupil: 0.45, hold: 1100 },
+  passed: { look: "step", lid: 0.5, pupil: 0.45, tone: "ok", blink: true, hold: 1300 },
+  failed: { look: "step", lid: 0.32, pupil: 0.08, tone: "bad", hold: 1500 },
+  flinch: { look: "step", lid: 0.05, pupil: 0.05, tone: "bad", hold: 240, then: "refused" },
+  refused: { look: "step", lid: 0.5, pupil: 0.08, tone: "bad", fire: 1.2, hold: 1900 },
+  link: { look: "side", lid: 0.74, pupil: 0.75, tone: "ok", hold: 700 },
+  declined: { look: "down", lid: 0.3, pupil: 0.3, fire: 0.7, hold: 2000 },
+  done: { look: "tail", lid: 0.6, pupil: 0.45, blink: true, hold: 1500 },
+  stopped: { look: "box", lid: 0.36, pupil: 0.3, hold: 1000 },
+  undone: { look: "head", lid: 0.56, pupil: 0.4, turn: -7, hold: 900 },
+  unlocked: { look: "you", lid: 0.92, pupil: 0.05, tone: "ember", turn: 5, fire: 1.8, hold: 1500 },
+  locked: { look: "you", lid: 0.5, pupil: 0.3, turn: -5, blink: true, hold: 1000 },
+  poked: { look: "pointer", lid: 0.82, pupil: 0.85, blink: true, hold: 1400 },
+  noticed: { look: "note", lid: 0.6, pupil: 0.3, hold: 1200 },
+  ready: { look: "you", lid: 0.74, pupil: 0.6, tone: "ok", blink: true, hold: 1800 },
 } satisfies Record<string, Mood>;
 export type MoodName = keyof typeof moods;
 
 const steps: Record<string, MoodName> = { read_file: "reading", list_dir: "reading", search: "reading", write_file: "editing", edit_file: "editing", run_command: "running", fetch_url: "reaching" };
-/** How long it rests before it gets tired, sleeps, and leaves (ms) */
-const TIRED = 45_000, ASLEEP = 52_000, GONE = 240_000;
+/** How long it rests before it gets tired, and sleeps (ms) */
+const TIRED = 75_000, ASLEEP = 83_000;
 const ease = (t: number) => t * t * (3 - 2 * t);
 
 export class Mind {
-  pose: Pose = { lid: 0, x: 0, y: 0, pupil: 0.4, block: 0, tint: 0, spin: 0, here: 0 };
-  mood: MoodName = "gone";
+  pose: Pose = { lid: 0, open: 0, x: 0, y: 0, pupil: 0.3, block: 0, tint: 0, fire: 0.5, spin: 0, here: 0 };
+  mood: MoodName = "asleep";
   tone: Tone = "ember";
   look: Look = "you";
   /** Poses only, no movement */
@@ -94,7 +96,9 @@ export class Mind {
   lively = true;
   /** Reads your request when it arrives */
   scans = true;
-  /** You asked it to read an answer along with you */
+  /** A line runs from it to your pointer, so that is where it looks */
+  led = false;
+  /** You asked it to read with you. Only a question or the agent's own work comes before that */
   along = false;
 
   private run: C.RunState = "idle";
@@ -172,21 +176,15 @@ export class Mind {
 
   /** Something you did. */
   feel(what: Felt, now: number) {
-    const at = this.at, reading = what === "scroll" || what === "select";
+    const at = this.at;
+    at.active = now;
     if (what === "move" || what === "near") at.move = now;
     if (what === "near") at.near = now;
-    if (this.mood === "gone" && (what === "move" || what === "near" || reading)) return; // only a reason calls it back
-    if (reading) {
-      // you are busy with the text: it withdraws
-      if (now >= at.quiet) at.active = now;
-      at.quiet = now + 8000;
-      return;
-    }
+    if (what === "scroll" || what === "select") return void (at.quiet = now + 5000); // you are busy with the text: it narrows
     if (what === "type") at.type = now;
     if (what === "poke") this.show("poked", now);
     if (what === "return" && this.run === "idle") this.show("greet", now);
     if (what !== "move" && what !== "near") at.quiet = -Infinity;
-    at.active = now;
   }
 
   /** Moves the pose on. Returns how long nothing will change: 0 to go on at once, Infinity until something happens. */
@@ -197,23 +195,24 @@ export class Mind {
       this.flash = null;
       if (then) this.show(then, now);
     }
-    const name = this.flash?.mood ?? this.base(now), m: Mood = moods[name];
-    const life = this.lively && !this.still, gone = name === "gone", shut = gone || name === "asleep";
+    const base = this.base(now), name = base === "along" || base === "ask" ? base : (this.flash?.mood ?? base), m: Mood = moods[name];
+    const life = this.lively && !this.still, shut = name === "asleep";
     if (name !== this.mood) {
       this.sleepy = this.mood === "asleep" || this.mood === "drowsy";
       this.mood = name;
       at.stir = 0;
       if (m.blink && life) at.blink = now + 160;
-      if (gone) at.active = at.quiet = -Infinity; // it stays away until there is a new reason
     }
 
-    // where to look
-    if (name === "idle" && life && now >= at.nextGlance) {
-      if (at.nextGlance) [this.glance, at.glance] = [(["box", "head", "pointer", "tail"] as const)[Math.floor(this.random() * 4)], now + 600 + this.random() * 900];
+    // Where to look. Your pointer comes first: while it moves, whatever else goes on, and for good when nothing else does.
+    // Only reading is not interrupted
+    const free = name === "idle" || name === "quiet", led = this.led && !this.still && name !== "along" && name !== "scan" && (free || now - at.move < 1200);
+    if (name === "idle" && life && !led && now >= at.nextGlance) {
+      if (at.nextGlance) [this.glance, at.glance] = [(["box", "head", "tail"] as const)[Math.floor(this.random() * 3)], now + 600 + this.random() * 900];
       at.nextGlance = now + 9000 + this.random() * 15_000;
     }
-    this.look = name !== "idle" || !life ? m.look : now - at.move < 1100 ? "pointer" : now < at.glance ? this.glance : m.look;
-    if (!m.stir || this.still) this.shift = [0, 0];
+    this.look = led || (name === "idle" && life && now - at.move < 2400) ? "pointer" : name === "idle" && life && now < at.glance ? this.glance : m.look;
+    if (!m.stir || this.still || led) this.shift = [0, 0];
     else if (now >= at.stir) {
       this.shift = [(this.random() - 0.5) * 2 * m.stir[0], (this.random() - 0.5) * m.stir[0]];
       at.stir = now + m.stir[1] * (0.6 + this.random() * 0.8);
@@ -225,7 +224,7 @@ export class Mind {
       if (at.nextBlink) at.blink = now;
       at.nextBlink = now + (this.random() < 0.14 ? 280 : 2800 + this.random() * 5600);
     }
-    if (life && Math.abs(x - p.x) > 1.1 && now - at.blink > 2500) at.blink = now;
+    if (life && !led && Math.abs(x - p.x) > 1.1 && now - at.blink > 2500) at.blink = now;
     const b = life ? (now - at.blink) / 180 : 1, blink = b <= 0 || b >= 1 ? 0 : b < 0.4 ? ease(b / 0.4) : 1 - ease((b - 0.4) / 0.6);
 
     let moving = b < 1;
@@ -235,27 +234,26 @@ export class Mind {
       moving = true;
       return from + (to - from) * (1 - Math.exp(-dt / ms));
     };
-    // it gathers before it opens, and closes before it leaves
-    p.here = go(p.here, gone && (this.lid < 0.06 || this.still || !p.here) ? 0 : 1, gone ? 260 : 90);
-    const open = p.here > 0.6 ? m.lid : 0, follows = this.look === "tail" || this.look === "pointer" || this.look === "words";
-    this.lid = go(this.lid, open, open < this.lid ? (name === "drowsy" ? 900 : 60) : this.sleepy ? 260 : 105);
-    p.lid = this.lid * (1 - blink);
-    p.x = go(p.x, x + this.shift[0], follows ? 80 : 48);
-    p.y = go(p.y, y + this.shift[1], follows ? 80 : 48);
-    p.pupil = go(p.pupil, name === "fetching" ? 0.2 + 0.7 * (this.job?.part ?? 0) : name === "idle" && life && now - at.near < 900 ? 0.82 : m.pupil, 170); // it fills with a download, and widens when you come close
+    p.here = go(p.here, 1, 110); // it gathers before it opens
+    const wide = p.here > 0.6 ? m.lid : 0, pace = this.look === "pointer" ? 34 : this.look === "tail" || this.look === "words" ? 80 : 48;
+    p.open = go(p.open, wide, wide < p.open ? (name === "drowsy" ? 900 : 60) : this.sleepy ? 260 : 105);
+    p.lid = p.open * (1 - blink);
+    p.x = go(p.x, x + this.shift[0], pace);
+    p.y = go(p.y, y + this.shift[1], pace);
+    p.pupil = go(p.pupil, name === "fetching" ? 0.1 + 0.8 * (this.job?.part ?? 0) : name === "idle" && life && now - at.near < 900 ? 0.7 : m.pupil, 170); // it fills with a download, and widens when you come close
     p.block = go(p.block, m.block ?? 0, 130);
     if (m.tone || this.off) this.tone = m.tone ?? "ember";
     p.tint = go(p.tint, name === "operating" ? 0.2 + 0.8 * (this.job?.part ?? 0) : m.tone ? 1 : this.off ? 0.85 : 0, 150);
+    p.fire = go(p.fire, (m.fire ?? 1) + (this.off ? 0.25 : 0), 190);
     if (m.turn && !this.still) p.spin += (m.turn * dt) / 1000;
 
     if (moving) return 0;
-    if (gone) return Infinity;
+    if (shut) return Infinity;
     const next = [this.flash?.until ?? 0, m.stir ? at.stir : 0, life && !shut ? at.nextBlink : 0, life && name === "idle" ? at.nextGlance : 0];
     // a slow turn of the iris needs few pictures: a new one whenever its edge has moved by about half a pixel
     return m.turn && !this.still ? Math.min(120, 14 / Math.abs(m.turn)) : Math.max(8, Math.min(1000, ...next.filter((t) => t > now).map((t) => t - now)));
   }
 
-  private lid = 0;
   private sleepy = false;
 
   private show(mood: MoodName, now: number) {
@@ -272,9 +270,8 @@ export class Mind {
     if (this.job) return this.job.mood;
     if (this.along) return "along";
     if (now - this.at.type < 2500) return "typing";
+    if (now < this.at.quiet) return "quiet";
     const rest = now - this.at.active;
-    if (now < this.at.quiet) return rest < 5000 && this.mood !== "gone" ? "quiet" : "gone";
-    if (rest < TIRED) return "idle";
-    return !this.lively || rest > GONE ? "gone" : rest < ASLEEP ? "drowsy" : "asleep";
+    return rest < TIRED || !this.lively ? "idle" : rest < ASLEEP ? "drowsy" : "asleep";
   }
 }

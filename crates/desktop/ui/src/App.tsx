@@ -5,10 +5,10 @@ import { Composer } from "./parts/Composer";
 import { ago, Dialogs, IconButton, MenuButton } from "./parts/controls";
 import { Icon, type IconName } from "./parts/Icon";
 import { Panel } from "./parts/Panel";
-import { sessionMenu, Sidebar, toggleSide } from "./parts/Sidebar";
+import { sessionMenu, Sidebar, SideGrip, toggleSide } from "./parts/Sidebar";
 import { Transcript } from "./parts/Transcript";
-import { extra, stage } from "./extra";
-import { act, app, busy, fill, isOff, newSession, openSession, palette, pickProject, saveSettings, set, setPalette, type Page } from "./state";
+import { extra, layers } from "./extra";
+import { act, app, busy, fill, isOff, newSession, openLook, openSession, palette, pickProject, saveSettings, set, setPalette, type Page } from "./state";
 
 // Pages are loaded when they are first opened. There is no Suspense in this app on purpose: whenever any part inside it
 // loads something (the colours of a code block, a diff), it takes everything off the page and puts it back, and the
@@ -63,9 +63,9 @@ function Bar() {
         {(v) => (
           <>
             <Show when={!edit()} fallback={<input class="title" value={v().meta.title} aria-label="Title" ref={(el) => setTimeout(() => { el.focus(); el.select(); })} onBlur={(e) => save(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setEdit(false); }} />}>
-              <button class="title cut" title="Rename" onClick={() => setEdit(true)}>{v().meta.title || "New session"}</button>
+              <button class="title cut" data-tip="Rename" onClick={() => setEdit(true)}>{v().meta.title || "New session"}</button>
             </Show>
-            <button class="chip hide-narrow" title={v().project.path} onClick={() => act("reveal", { project: v().project.id, path: "." })}><Icon name="folder" small /><span class="cut">{v().project.name}</span></button>
+            <button class="chip hide-narrow" data-tip={v().project.path} onClick={() => act("reveal", { project: v().project.id, path: "." })}><Icon name="folder" small /><span class="cut">{v().project.name}</span></button>
             <Show when={v().branch}><span class="chip hide-narrow"><Icon name="git-branch" small />{v().branch}</span></Show>
           </>
         )}
@@ -75,10 +75,10 @@ function Bar() {
         {(v) => (
           <>
             <Show when={v().meta.added + v().meta.removed > 0}>
-              <button class="chip num" classList={{ on: app.panel === "changes" }} title="Changes" onClick={() => flip("changes")}><span class="plus">+{v().meta.added}</span><span class="minus">−{v().meta.removed}</span></button>
+              <button class="chip num" classList={{ on: app.panel === "changes" }} data-tip="Changes" onClick={() => flip("changes")}><span class="plus">+{v().meta.added}</span><span class="minus">−{v().meta.removed}</span></button>
             </Show>
-            <button class="chip hide-narrow" classList={{ on: app.panel === "activity" }} title={v().uncontained === null ? "The sandbox holds commands. Show what the guard decided." : "Commands are checked but not held. Show what the guard decided."} onClick={() => flip("activity")}><Icon name={v().uncontained === null ? "shield-check" : "shield-alert"} small class={v().uncontained === null ? "" : "warn"} /></button>
-            <button class="chip num" classList={{ on: app.panel === "details" }} title={v().meta.context_limit ? `Context: ${v().meta.context_used.toLocaleString()} of ${v().meta.context_limit.toLocaleString()} tokens` : "Session details"} onClick={() => flip("details")}>
+            <button class="chip hide-narrow" classList={{ on: app.panel === "activity" }} data-tip={v().uncontained === null ? "The sandbox holds commands. Show what the guard decided." : "Commands are checked but not held. Show what the guard decided."} onClick={() => flip("activity")}><Icon name={v().uncontained === null ? "shield-check" : "shield-alert"} small class={v().uncontained === null ? "" : "warn"} /></button>
+            <button class="chip num" classList={{ on: app.panel === "details" }} data-tip={v().meta.context_limit ? `Context: ${v().meta.context_used.toLocaleString()} of ${v().meta.context_limit.toLocaleString()} tokens` : "Session details"} onClick={() => flip("details")}>
               <span class="meter" classList={{ high: part() > 0.6, full: part() > 0.85 }}><i style={{ "--part": Math.max(part(), 0.02) }} /></span><span class="hide-narrow">{Math.round(part() * 100)}%</span>
             </button>
             <MenuButton class="icon" label="More" items={() => sessionMenu(v().meta, () => setEdit(true))}><Icon name="ellipsis" /></MenuButton>
@@ -156,7 +156,9 @@ function Palette() {
     { icon: "box", label: "Models", run: () => set("page", "models") },
     { icon: "settings", label: "Settings", where: "Ctrl ,", run: () => set("page", "settings") },
     { icon: "moon", label: "Unload the model and free the GPU", run: () => void act("unload") },
-    extra() ? { icon: "eye", label: "Turn the eye and its look off", run: () => void saveSettings({ effects: { ...app.settings.effects, on: false } }) } : { icon: "eye", label: "The eye and the terminal look", run: () => set("page", "settings") },
+    ...(extra()
+      ? [{ icon: "palette", label: "Theme: change the colours", run: () => extra()!.pick() }, { icon: "eye", label: "Turn the eye and its look off", run: () => void saveSettings({ effects: { ...app.settings.effects, on: false } }) }] as Hit[]
+      : [{ icon: "eye", label: "The eye and the terminal look", run: () => openLook() } as Hit]),
   ];
   const mark = (t: string) => t.split("\u0001").map((piece, i) => { if (!i) return piece; const [hot, rest] = piece.split("\u0002"); return <><b>{hot}</b>{rest}</>; });
   const groups = createMemo<[string, Hit[]][]>(() => {
@@ -224,16 +226,18 @@ export function App() {
     else return;
     e.preventDefault();
   };
-  onMount(() => addEventListener("keydown", keys));
+  let stage!: HTMLDivElement, over!: HTMLDivElement;
+  onMount(() => { addEventListener("keydown", keys); layers(stage, over); });
   onCleanup(() => removeEventListener("keydown", keys));
   return (
     <>
-      <div class="window" classList={{ "no-side": !app.side || app.page === "setup", "side-over": app.sideOver }} onPointerDown={(e) => app.sideOver && !(e.target as HTMLElement).closest(".side, .bar") && set("sideOver", false)}>
+      <div class="window" style={{ "--side": `${app.sideWidth}px` }} classList={{ "no-side": !app.side || app.page === "setup", "side-over": app.sideOver }} onPointerDown={(e) => app.sideOver && !(e.target as HTMLElement).closest(".side, .bar") && set("sideOver", false)}>
+        <div class="stage" ref={stage} aria-hidden="true" />
         <Sidebar />
+        <Show when={app.side && app.page !== "setup"}><SideGrip /></Show>
         <div class="right">
           <Bar />
           <main class="sheet">
-            <div class="stage" ref={stage} aria-hidden="true" />
             <Switch>
               <Match when={app.page !== "session"}><Loaded /></Match>
               <Match when={app.open}><Session /><Show when={app.panel}><Panel /></Show></Match>
@@ -244,6 +248,7 @@ export function App() {
       </div>
       <Show when={palette()}><Palette /></Show>
       <Dialogs />
+      <div class="over" ref={over} aria-hidden="true" />
     </>
   );
 }

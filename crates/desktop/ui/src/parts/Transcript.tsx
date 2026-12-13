@@ -34,7 +34,7 @@ function Act(p: { icon: IconName; verb: string; target?: string; note?: JSX.Elem
     <>
       <Icon name={p.icon} small class="mark" />
       <span class="verb" ref={(el) => createEffect(() => p.state === "running" && onCleanup(breathing(el)))}>{p.verb}</span>
-      <Show when={p.target}><span class="target cut" title={p.target}>{p.target}</span></Show>
+      <Show when={p.target}><span class="target cut" data-tip={p.target} data-cut>{p.target}</span></Show>
       <span class="note cut">{p.note}</span>
       <Show when={p.body}><Icon name="chevron-right" small class="chev" /></Show>
     </>
@@ -230,7 +230,7 @@ function One(p: { item: C.Item; last: boolean }) {
           const speed = () => `${e().steps} steps, ${e().tokens_read} tokens read, ${e().tokens_written} written${e().tokens_per_s ? ` at ${Math.round(e().tokens_per_s)} per second` : ""}`;
           return (
             <div class="ending">
-              <span class="sum num" title={speed()}>{e().stopped ? "Stopped after " : ""}{secs(e().ms)}</span>
+              <span class="sum num" data-tip={speed()}>{e().stopped ? "Stopped after " : ""}{secs(e().ms)}</span>
               <Show when={files().length}>
                 <button class="chip" onClick={() => set("panel", "changes")}><Icon name="file-pen" small />{many(files().length, "file")} changed</button>
                 <Show when={!busy()}><button class="chip" onClick={() => undoTurn(p.item.turn)}><Icon name="undo-2" small />Undo</button></Show>
@@ -238,7 +238,7 @@ function One(p: { item: C.Item; last: boolean }) {
               <Show when={app.open?.meta.permission === "plan" && p.item.turn === app.open.meta.turns && !e().stopped && !busy()}>
                 <button class="btn small" onClick={carryOut}><Icon name="play" small />Carry out the plan</button>
               </Show>
-              <Show when={extra() && app.settings.effects.eye && !busy()}><IconButton small class="again" icon="eye" label="Read it again with the eye" onClick={(ev) => extra()!.replay((ev.currentTarget as HTMLElement).closest(".turn")!)} /></Show>
+              <Show when={extra() && app.settings.effects.eye && !busy()}><IconButton small class="again" icon="eye" label="Read it again with the eye" onClick={(ev) => extra()!.replay((ev.currentTarget as HTMLElement).closest(".turn"))} /></Show>
             </div>
           );
         }}
@@ -276,6 +276,7 @@ export function Transcript(p: { scroller: (el: HTMLDivElement) => void; onAway: 
     p.scroller(el);
     const grow = new ResizeObserver(stick);
     grow.observe(inner);
+    grow.observe(el); // the window, or the room the message box needs
     onCleanup(() => grow.disconnect());
   });
   // a session opens at its end, or at the entry a search found
@@ -292,17 +293,20 @@ export function Transcript(p: { scroller: (el: HTMLDivElement) => void; onAway: 
       } else stick();
     });
   }));
-  // Only you scrolling up stops the following. Growing text also moves the end away for a moment, which must not.
-  let top = 0;
+  // Only going up stops the following. Text that grows or is laid out anew also moves the end away for a moment, which
+  // must not: then the height is another one, and you didn't touch anything.
+  let top = 0, high = 0, touched = -Infinity;
+  const touch = () => (touched = performance.now());
   const scrolled = () => {
-    const rest = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const rest = el.scrollHeight - el.scrollTop - el.clientHeight, anew = high !== el.scrollHeight && performance.now() - touched > 600;
     if (rest < 60) follow = true;
+    else if (follow && anew) stick();
     else if (el.scrollTop < top - 2) follow = false;
-    top = el.scrollTop;
+    [top, high] = [el.scrollTop, el.scrollHeight];
     p.onAway(!follow);
   };
   return (
-    <div class="scroll" ref={el} onScroll={scrolled}>
+    <div class="scroll" ref={el} onScroll={scrolled} onWheel={touch} onTouchMove={touch} onKeyDown={touch} onPointerDown={touch} onPointerMove={(e) => e.buttons && touch()}>
       <div class="column" ref={inner}>
         <Index each={turns()}>
           {(t, ti) => (

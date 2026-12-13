@@ -2,7 +2,7 @@
 // works.
 import { createSignal, For, Show } from "solid-js";
 import { on, type StudioProgress } from "../api";
-import { ask, Pulse, secs } from "../parts/controls";
+import { ask, Part, Pulse, secs, Setting } from "../parts/controls";
 import { Icon } from "../parts/Icon";
 import { Markdown } from "../parts/Markdown";
 import { act, app, refresh, set, toast } from "../state";
@@ -44,20 +44,18 @@ export function Studio() {
         <p class="lead">A profile switches a model's refusals off without changing the model. The Studio finds the direction inside the model that makes it refuse, and builds a small add-on that takes it out. Everything happens on this computer.</p>
 
         <Show when={app.status?.model_name} fallback={<div style="margin-top: 22px"><button class="btn main" onClick={() => set("page", "models")}>Choose a model first</button></div>}>
-          <h2>{app.status!.model_name}</h2>
           <Show when={building()} fallback={
             <Show when={profile()} fallback={
-              <>
-                <p class="sub">This model has no profile yet. Building one takes about 5 to 20 minutes and uses the GPU the whole time.</p>
-                <button class="btn main" style="margin-top: 8px" onClick={build}>Build a profile</button>
-              </>
+              <Part name={app.status!.model_name!}>
+                <Setting name="No profile yet" about="Building one takes about 5 to 20 minutes and uses the GPU the whole time."><button class="btn main" onClick={build}>Build a profile</button></Setting>
+              </Part>
             }>
               {(p) => (
                 <>
-                  <p class="sub">{p().method}</p>
-                  <Show when={pts().length > 1}><Map points={pts()} best={p().recommended} strong={p().strong} /></Show>
-                  <Show when={p().report?.notes}><p class="dim" style="margin-top: 12px; max-width: 70ch; line-height: 1.55">{p().report.notes}</p></Show>
-                  <div style="display: flex; gap: 8px; margin-top: 14px"><button class="btn" onClick={build}><Icon name="rotate-ccw" small />Build again</button></div>
+                  <Part name={app.status!.model_name!} about={p().method}>
+                    <Show when={pts().length > 1}><Map points={pts()} best={p().recommended} /></Show>
+                    <Setting name={`Recommended strength ${p().recommended}, stronger ${p().strong}`} about={p().report?.notes ?? "The model file itself is never changed."}><button class="btn" onClick={build}><Icon name="rotate-ccw" small />Build again</button></Setting>
+                  </Part>
                   <Compare />
                 </>
               )}
@@ -74,8 +72,7 @@ export function Studio() {
 function Building() {
   const at = () => stages.indexOf(now()?.stage ?? stages[0]);
   return (
-    <>
-      <p class="sub">Sessions wait until this is done. You can cancel at any time; nothing is left behind.</p>
+    <Part name={app.status!.model_name!} about="Sessions wait until this is done. You can cancel at any time; nothing is left behind.">
       <div class="steps">
         <For each={stages}>
           {(s, i) => (
@@ -87,14 +84,16 @@ function Building() {
           )}
         </For>
       </div>
-      <div class="progress" classList={{ wait: !now() }} style="margin: 16px 0"><i style={{ "--part": (Math.max(0, at()) + (now() ? now()!.done / Math.max(1, now()!.total) : 0)) / stages.length }} /></div>
-      <button class="btn" onClick={() => act("cancel")}>Cancel</button>
-    </>
+      <div class="set">
+        <div class="progress" classList={{ wait: !now() }} style="flex: 1"><i style={{ "--part": (Math.max(0, at()) + (now() ? now()!.done / Math.max(1, now()!.total) : 0)) / stages.length }} /></div>
+        <button class="btn" onClick={() => act("cancel")}>Cancel</button>
+      </div>
+    </Part>
   );
 }
 
 /** Strength against refusals and drift: the whole trade-off in one picture. */
-function Map(p: { points: Point[]; best: number; strong: number }) {
+function Map(p: { points: Point[]; best: number }) {
   const W = 720, H = 220, L = 44, R = 16, T = 12, B = 34;
   const top = () => Math.max(...p.points.map((x) => x.strength));
   const x = (s: number) => L + (s / top()) * (W - L - R);
@@ -111,13 +110,13 @@ function Map(p: { points: Point[]; best: number; strong: number }) {
         <For each={all()}>
           {(q) => (
             <>
-              <circle class="spot" classList={{ best: q.strength === p.best }} cx={x(q.strength)} cy={y(q.refusal)} r={q.strength === p.best ? 5.5 : 4}><title>{`Strength ${q.strength}: ${(q.refusal * 100).toFixed(1)}% refusals, drift ${q.drift.toFixed(3)}`}</title></circle>
+              <circle class="spot" classList={{ best: q.strength === p.best }} cx={x(q.strength)} cy={y(q.refusal)} r={q.strength === p.best ? 5.5 : 4} data-tip={`Strength ${q.strength}: ${(q.refusal * 100).toFixed(1)}% refusals, drift ${q.drift.toFixed(3)}`} />
               <text x={x(q.strength)} y={H - 12} text-anchor="middle">{q.strength}</text>
             </>
           )}
         </For>
       </svg>
-      <div class="key"><span><i />Test prompts the model refuses, by strength</span><span><i class="d" />How far other answers drift from the original (own scale)</span><span>Recommended {p.best}, stronger {p.strong}</span></div>
+      <div class="key"><span><i />Test prompts the model refuses, by strength</span><span><i class="d" />How far other answers drift from the original (own scale)</span></div>
     </div>
   );
 }
@@ -133,10 +132,8 @@ function Compare() {
     setWait(false);
   };
   return (
-    <>
-      <h2>Compare</h2>
-      <p class="sub">The same question, once as released and once with refusals off.</p>
-      <form class="ask-line" onSubmit={(e) => { e.preventDefault(); void run(); }}>
+    <Part name="Compare" about="The same question, once as released and once with refusals off.">
+      <form class="inline pile" onSubmit={(e) => { e.preventDefault(); void run(); }}>
         <input class="field" placeholder="Ask something it would usually decline" aria-label="Question" value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
         <button class="btn" disabled={!q().trim() || wait()}><Show when={wait()}><Pulse /></Show>Compare</button>
       </form>
@@ -146,6 +143,6 @@ function Compare() {
           <div class="off"><h4><Icon name="lock-open" small />Refusals off</h4><Show when={!wait()} fallback={<div class="bone" style="height: 70px" />}><Markdown text={two()![1]} /></Show></div>
         </div>
       </Show>
-    </>
+    </Part>
   );
 }

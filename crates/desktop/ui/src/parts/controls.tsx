@@ -4,10 +4,11 @@ import { Portal } from "solid-js/web";
 import { act, app, dismiss, toast } from "../state";
 import { lifting } from "./beat";
 import { Icon, type IconName } from "./Icon";
+import { tips } from "./tip";
 
 export function IconButton(p: { icon: IconName; label: string; onClick?: (e: MouseEvent) => void; small?: boolean; on?: boolean; disabled?: boolean; class?: string }) {
   return (
-    <button class={`icon ${p.small ? "small" : ""} ${p.class ?? ""}`} classList={{ on: p.on }} aria-label={p.label} title={p.label} disabled={p.disabled} onClick={(e) => p.onClick?.(e)}>
+    <button class={`icon ${p.small ? "small" : ""} ${p.class ?? ""}`} classList={{ on: p.on }} aria-label={p.label} data-tip={p.label} disabled={p.disabled} onClick={(e) => p.onClick?.(e)}>
       <Icon name={p.icon} small={p.small} />
     </button>
   );
@@ -86,15 +87,63 @@ export function Menu(p: { at: HTMLElement | { x: number; y: number }; items: Men
   );
 }
 
-/** A button that opens a menu. */
-export function MenuButton(p: { items: () => MenuItem[]; class?: string; label: string; up?: boolean; children: JSX.Element; onOpen?: (open: boolean) => void; disabled?: boolean }) {
+/** A button that opens a menu. `tip` explains it; without one its label does */
+export function MenuButton(p: { items: () => MenuItem[]; class?: string; label: string; tip?: string; up?: boolean; children: JSX.Element; onOpen?: (open: boolean) => void; disabled?: boolean }) {
   const [at, setAt] = createSignal<HTMLElement | null>(null);
   createEffect(() => p.onOpen?.(!!at()));
   return (
     <>
-      <button class={p.class} aria-label={p.label} title={p.label} aria-haspopup="menu" aria-expanded={!!at()} disabled={p.disabled} onClick={(e) => { e.stopPropagation(); setAt(at() ? null : e.currentTarget); }}>{p.children}</button>
+      <button class={p.class} aria-label={p.label} data-tip={p.tip ?? p.label} aria-haspopup="menu" aria-expanded={!!at()} disabled={p.disabled} onClick={(e) => { e.stopPropagation(); setAt(at() ? null : e.currentTarget); }}>{p.children}</button>
       <Show when={at()}><Menu at={at()!} up={p.up} items={p.items()} onClose={() => setAt(null)} /></Show>
     </>
+  );
+}
+
+/** One of several values. */
+export function Pick<T extends string | number>(p: { value: T; options: [T, string][]; label: string; onChange: (v: T) => void }) {
+  const text = () => p.options.find(([v]) => v === p.value)?.[1] ?? String(p.value);
+  return (
+    <MenuButton class="field pick" label={`${p.label}: ${text()}`} tip="" items={() => p.options.map(([v, label]) => ({ label, on: v === p.value, run: () => p.onChange(v) }))}>
+      <span class="cut">{text()}</span><Icon name="chevron-down" small />
+    </MenuButton>
+  );
+}
+
+/** A part of a page: its name, what it is about, and what belongs to it in one card. `bare` leaves the card away. */
+export function Part(p: { name: JSX.Element; about?: JSX.Element; side?: JSX.Element; bare?: boolean; children?: JSX.Element }) {
+  return (
+    <section class="part">
+      <header><h2>{p.name}</h2>{p.side}</header>
+      <Show when={p.about}><p class="sub">{p.about}</p></Show>
+      <div classList={{ card: !p.bare }}>{p.children}</div>
+    </section>
+  );
+}
+
+/** One setting: what it is on the left, its control on the right. */
+export function Setting(p: { name: string; about?: JSX.Element; off?: boolean; children?: JSX.Element }) {
+  return (
+    <div class="set" classList={{ off: p.off }}>
+      <div class="about"><div>{p.name}</div><Show when={p.about}><p>{p.about}</p></Show></div>
+      {p.children}
+    </div>
+  );
+}
+
+/** The edge between two parts of the window: drag it, use the arrow keys, or double-click for the usual width. */
+export function Grip(p: { label: string; value: number; usual: number; min: number; max: () => number; /** Which way makes it wider: 1 right, -1 left */ way: 1 | -1; onChange: (px: number, done: boolean) => void }) {
+  let from: [number, number] | null = null;
+  const to = (px: number, done: boolean) => p.onChange(Math.round(Math.max(p.min, Math.min(p.max(), px))), done);
+  const end = () => { if (!from) return; from = null; delete document.documentElement.dataset.sizing; to(p.value, true); };
+  const keys = (e: KeyboardEvent) => {
+    const step = e.shiftKey ? 64 : 16, next = { ArrowLeft: p.value - step * p.way, ArrowRight: p.value + step * p.way, Home: p.min, End: p.max(), Enter: p.usual }[e.key];
+    if (next !== undefined) { e.preventDefault(); to(next, true); }
+  };
+  return (
+    <div class="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label={p.label} aria-valuenow={Math.round(p.value)} aria-valuemin={p.min} aria-valuemax={Math.round(p.max())}
+      onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); from = [e.clientX, Math.min(p.value, p.max())]; document.documentElement.dataset.sizing = ""; }}
+      onPointerMove={(e) => from && to(from[1] + (e.clientX - from[0]) * p.way, false)} onPointerUp={end} onLostPointerCapture={end}
+      onDblClick={() => to(p.usual, true)} onKeyDown={keys} />
   );
 }
 
@@ -126,9 +175,15 @@ export async function askLink(href: string) {
   if (a === "other") void navigator.clipboard.writeText(href).then(() => toast("Address copied."));
 }
 
+/** A menu opened by something that is not part of the interface, such as an extra */
+const [popup, setPopup] = createSignal<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+export const openMenu = (at: { x: number; y: number }, items: MenuItem[]) => void setPopup({ at, items });
+
 export function Dialogs() {
   return (
     <>
+      <div class="tip" id="tip" role="tooltip" ref={tips} />
+      <Show when={popup()} keyed>{(m) => <Menu at={m.at} items={m.items} onClose={() => setPopup(null)} />}</Show>
       <Show when={question()}>
         {(q) => {
           let yes!: HTMLButtonElement;

@@ -3,7 +3,7 @@
 import type * as C from "@core";
 import { batch, createSignal } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
-import { call, on, type CallArgs, type CallName, type CallResult, type Progress } from "./api";
+import { call, inApp, on, type CallArgs, type CallName, type CallResult, type Progress } from "./api";
 
 export type Page = "session" | "protection" | "studio" | "models" | "settings" | "setup";
 export type PanelTab = "changes" | "activity" | "details";
@@ -33,7 +33,10 @@ type State = {
   toasts: Toast[];
   side: boolean;
   sideOver: boolean;
+  /** Width of the sidebar in pixels, as you dragged it */
+  sideWidth: number;
 };
+export const SIDE = { usual: 268, min: 208, max: 440 };
 
 export const [app, set] = createStore<State>({
   loaded: false,
@@ -56,12 +59,16 @@ export const [app, set] = createStore<State>({
   toasts: [],
   side: localStorage.getItem("side") !== "no",
   sideOver: false,
+  sideWidth: Number(localStorage.getItem("side-width")) || SIDE.usual,
 });
 
 /** Bumped when something outside the box puts text into it (an idea, an edited message). */
 export const [insert, setInsert] = createSignal<{ text: string; n: number }>({ text: "", n: 0 });
 export const fill = (text: string) => setInsert((i) => ({ text, n: i.n + 1 }));
 export const [palette, setPalette] = createSignal(false);
+/** The part of the settings on screen */
+export const [part, setPart] = createSignal<"general" | "look" | "engine">("general");
+export const openLook = () => { setPart("look"); set("page", "settings"); };
 /** Transcript entry to scroll to after a session opened */
 export const [goto, setGoto] = createSignal<number | null>(null);
 
@@ -254,11 +261,14 @@ function lastIndex(items: C.Item[], id: number): number {
 // -------------------------------------------------------------------- appearance
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
+let forced: "light" | "dark" | null = null;
+/** Light or dark because the colours of an extra are; null: as it is set */
+export const forceMode = (m: typeof forced) => { if (m !== forced) { forced = m; applyTheme(); } };
 export function applyTheme() {
-  const t = app.settings.theme;
+  const t = forced ?? app.settings.theme;
   const now = t === "light" || t === "dark" ? t : dark.matches ? "dark" : "light";
   document.documentElement.dataset.theme = now;
-  if ("__TAURI_INTERNALS__" in window)
+  if (inApp)
     void import("@tauri-apps/api/window").then((w) => w.getCurrentWindow().setTheme(t === "light" || t === "dark" ? t : null));
 }
 dark.addEventListener("change", applyTheme);

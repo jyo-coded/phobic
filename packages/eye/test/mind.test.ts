@@ -106,12 +106,34 @@ test("you come close, and you ask it to read along", () => {
   const wide = mind.pose.pupil;
   feel("near"); run(500);
   assert.ok(mind.mood === "idle" && mind.look === "pointer" && mind.pose.pupil > wide + 0.2);
+  // reading with you starts at once and goes on, whatever you do meanwhile
   run(3000); mind.along = true; feel("poke");
-  assert.deepEqual(run(5000).seen, ["poked", "along"]);
+  assert.deepEqual(run(300).seen, ["along"]);
+  for (const f of ["scroll", "select", "move", "near", "poke"]) feel(f);
+  assert.deepEqual(run(9000).seen, ["along"]);
+  assert.equal(mind.look, "words");
   hear(session("working")); run(40);
   assert.equal(mind.mood, "thinking", "work comes first");
   hear(session("idle")); mind.along = false;
   assert.equal((run(40), mind.mood), "idle");
+});
+
+test("where the line to your pointer goes, the iris looks", () => {
+  const { mind, run, hear, feel } = lab();
+  hear(view()); run(3000);
+  mind.led = true; feel("move"); run(60);
+  for (let s = 0; s < 60; s++) { run(1000); assert.equal(mind.look, "pointer", `still after ${s} s without a movement`); }
+  // while the agent works your pointer comes first as long as it moves; then it goes back to the work
+  hear(session("working")); hear(item({ kind: "assistant", text: "x" })); run(40);
+  assert.equal(mind.look, "tail");
+  for (let i = 0; i < 20; i++) { feel("move"); run(100); assert.ok(mind.mood === "writing" && mind.look === "pointer"); }
+  run(1300);
+  assert.equal(mind.look, "tail");
+  // only reading with you is not interrupted
+  hear(session("idle")); mind.along = true; feel("move"); run(200);
+  assert.ok(mind.mood === "along" && mind.look === "words");
+  mind.along = false; mind.led = false; run(200);
+  assert.notEqual((run(3000), mind.look), "words");
 });
 
 test("switching refusals shows once and colours the iris from then on", () => {
@@ -126,28 +148,26 @@ test("switching refusals shows once and colours the iris from then on", () => {
   assert.ok(mind.pose.tint < 0.01);
 });
 
-test("it rests, sleeps and leaves; then it costs nothing until there is a reason", () => {
+test("it rests, gets tired and sleeps; then it costs nothing until you do something", () => {
   const { mind, run, hear, feel } = lab();
   hear(view()); run(1500);
-  assert.deepEqual(run(300_000).seen, ["idle", "drowsy", "asleep", "gone"]);
-  assert.equal(mind.pose.here, 0);
+  assert.deepEqual(run(300_000).seen, ["idle", "drowsy", "asleep"]);
+  assert.equal(mind.pose.lid, 0);
   assert.equal(run(16).wait, Infinity);
-  feel("move"); feel("scroll"); feel("select");
-  assert.deepEqual(run(60_000), { seen: ["gone"], wait: Infinity });
-  feel("type");
-  run(600);
-  assert.ok(mind.mood === "typing" && mind.pose.here > 0.9 && mind.pose.lid > 0.8);
+  for (const f of ["move", "type", "poke", "scroll"]) {
+    feel(f); run(900);
+    assert.ok(mind.pose.lid > 0.3, `${f} wakes it`);
+    run(200_000);
+    assert.equal(mind.mood, "asleep");
+  }
 });
 
-test("a little movement wakes it, and reading sends it away", () => {
+test("while you scroll or select it narrows and stays", () => {
   const { mind, run, hear, feel } = lab();
-  hear(view()); run(60_000);
-  assert.equal(mind.mood, "asleep");
-  feel("move"); run(1500);
-  assert.ok(mind.mood === "idle" && mind.pose.lid > 0.8);
+  hear(view()); run(3000);
   for (let i = 0; i < 40; i++) { feel("scroll"); run(300); }
-  assert.equal(mind.mood, "gone");
-  assert.deepEqual(run(30_000).seen, ["gone"], "it doesn't come back by itself");
+  assert.ok(mind.mood === "quiet" && mind.pose.here === 1 && mind.pose.lid < moods.idle.lid && mind.pose.lid > 0.3);
+  assert.deepEqual(run(9000).seen, ["quiet", "idle"]);
 });
 
 test("at rest it blinks and is still otherwise", () => {
@@ -157,8 +177,8 @@ test("at rest it blinks and is still otherwise", () => {
   for (const end = now + 30_000; now < end; ) {
     const wait = mind.tick(now, 16, () => null);
     frames++;
-    if (mind.pose.lid < 0.3 && !shut) blinks++;
-    shut = mind.pose.lid < 0.3;
+    if (mind.pose.lid < 0.15 && !shut) blinks++;
+    shut = mind.pose.lid < 0.15;
     now += wait || 16;
   }
   assert.ok(blinks >= 3 && blinks <= 12, `${blinks} blinks in 30 s`);
@@ -176,10 +196,11 @@ test("low motion: poses change at once and nothing else moves", () => {
   assert.deepEqual(mind.pose, pose);
 });
 
-test("without the idle life it stays open and simply leaves", () => {
+test("without the idle life it stays open and does not blink", () => {
   const { mind, run, hear } = lab();
   mind.lively = false;
   hear(view()); run(2000);
-  assert.deepEqual(run(60_000).seen, ["idle", "gone"]);
-  assert.equal(mind.pose.here, 0);
+  const { seen, wait } = run(200_000);
+  assert.deepEqual(seen, ["idle"]);
+  assert.ok(wait > 0 && mind.pose.lid === moods.idle.lid);
 });

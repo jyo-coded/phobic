@@ -1,6 +1,7 @@
 // The message box: what you type, the files you mention, how much the agent may do, and the refusal switch.
 import type * as C from "@core";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { extra, place } from "../extra";
 import { act, app, busy, insert, isOff, newSession, set, toast } from "../state";
 import { IconButton, Menu, MenuButton, type MenuItem } from "./controls";
 import { DiffView } from "./Diff";
@@ -96,7 +97,7 @@ function Refusals() {
 }
 
 export function Composer(p: { away: boolean; onJump: () => void }) {
-  let el!: HTMLTextAreaElement;
+  let el!: HTMLTextAreaElement, dock!: HTMLDivElement;
   const [text, setText] = createSignal("");
   const [files, setFiles] = createSignal<string[]>([]);
   const [hits, setHits] = createSignal<string[]>([]);
@@ -118,6 +119,12 @@ export function Composer(p: { away: boolean; onJump: () => void }) {
   }));
   createEffect(on(insert, (i) => { if (i.n) { put(i.text); el.focus(); } }, { defer: true }));
   onCleanup(() => app.open && localStorage.setItem(`draft:${id()}`, text()));
+  // the conversation ends above the box, however tall it is right now
+  onMount(() => {
+    const size = new ResizeObserver(() => dock.closest<HTMLElement>(".session")?.style.setProperty("--dock", `${dock.offsetHeight}px`));
+    size.observe(dock);
+    onCleanup(() => size.disconnect());
+  });
 
   // -------------------------------------------------- commands and mentions
   const commands = (): { name: string; what: string; run: () => void }[] => [
@@ -132,6 +139,7 @@ export function Composer(p: { away: boolean; onJump: () => void }) {
     { name: "free", what: "Work freely in the project", run: () => void act("set_permission", { id: id(), permission: "auto" }) },
     { name: "changes", what: "Show what changed", run: () => set("panel", "changes") },
     { name: "activity", what: "Show what the guard decided", run: () => set("panel", "activity") },
+    ...(extra() ? [{ name: "theme", what: "Change the colours", run: () => extra()!.pick() }] : []),
   ];
   const matching = () => { const w = word(); return w?.kind === "/" ? commands().filter((c) => c.name.startsWith(w.text.toLowerCase())) : []; };
   const count = () => (word()?.kind === "/" ? matching().length : hits().length);
@@ -198,13 +206,14 @@ export function Composer(p: { away: boolean; onJump: () => void }) {
 
   return (
     <div class="dock">
-      <div>
+      <div ref={dock}>
         <Show when={p.away}><button class="jump" aria-label="Go to the end" onClick={p.onJump}><Icon name="arrow-down" small /></button></Show>
         <Show when={app.open!.queued.length}>
           <div class="queue"><For each={app.open!.queued}>{(q) => <div><Icon name="clock" small /><span class="cut">{q}</span></div>}</For></div>
         </Show>
         <Show when={request()} keyed>{(r) => <Approval r={r} />}</Show>
         <div class="composer" classList={{ off: isOff(app.open!.meta) }}>
+          <div class="place" ref={place("field")} aria-hidden="true" />
           <Show when={files().length}>
             <div class="files">
               <For each={files()}>{(f) => <span class="file"><Icon name="file-text" small /><span class="cut">{f}</span><button aria-label={`Remove ${f}`} onClick={() => setFiles((l) => l.filter((x) => x !== f))}><Icon name="x" small /></button></span>}</For>
@@ -218,11 +227,12 @@ export function Composer(p: { away: boolean; onJump: () => void }) {
             </MenuButton>
             <Refusals />
             <span class="grow" />
+            <div class="place" ref={place("theme")} />
             <Show when={busy()}>
-              <button class="send stop" aria-label="Stop" title="Stop (Esc)" onClick={() => act("stop", { id: id() })}><Icon name="square" /></button>
+              <button class="send stop" aria-label="Stop" data-tip="Stop (Esc)" onClick={() => act("stop", { id: id() })}><Icon name="square" /></button>
             </Show>
             <Show when={!busy() || text().trim()}>
-              <button class="send" aria-label={busy() ? "Send for the next step" : "Send"} title={busy() ? "Send for the next step" : "Send (Enter)"} disabled={!text().trim()} onClick={send}><Icon name="arrow-up" /></button>
+              <button class="send" aria-label={busy() ? "Send for the next step" : "Send"} data-tip={busy() ? "Send for the next step" : "Send (Enter)"} disabled={!text().trim()} onClick={send}><Icon name="arrow-up" /></button>
             </Show>
           </div>
         </div>

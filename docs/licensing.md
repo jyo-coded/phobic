@@ -62,9 +62,10 @@ Its own notice, with the full licence texts, is [packages/eye/NOTICE.md](../pack
 
 | Part | License | Notes |
 |---|---|---|
-| IBM Plex Mono 2.5.0 (`@ibm/plex-mono`) | SIL Open Font License 1.1, **verified** | Unmodified files. May be sold as part of a product, not by itself; a changed version may not be called "Plex" |
-| Dark colours of omarchy-blackmoney-theme | MIT, © 2025 HANCORE, **verified** | Colour values only; the notice is included |
-| hancore.dev (website) | **No licence** | Not used: neither its code nor its video nor its pictures. Looked at for the idea; the eye's shape, drawing method and behaviour are our own |
+| Recursive 1.085, from Google Fonts | SIL Open Font License 1.1, **verified** | Changed: cut down to two small fonts (`packages/eye/tools/fonts.py`). It has no reserved name, so the changed fonts may keep theirs. May be sold as part of a product, not by itself |
+| Colours of 28 themes, `HANCORE-linux/omarchy-*-theme` | MIT, © 2025 and 2026 HANCORE, **verified one by one** on 2026-12-12 | Colour values only; the notice names all 28. Four themes use other authors' colour schemes for code; for those the colours of their own terminal palette are used |
+| Cascadia Mono | Part of Windows | Not shipped: used from the computer, if it is there, to draw boxes and bars |
+| hancore.dev (website) | **No licence** | Not used: neither its code nor its video nor its pictures. Read to understand how its effects behave; everything here was written anew |
 | rumb (by the same author) | MIT, **verified** | Not used; read for its advice on when an eye should stay calm |
 
 ## Models used in development

@@ -328,7 +328,7 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Why a package:** Not everyone wants a companion, and the app must be complete without one. Installed separately, it costs nothing when it isn't there.
 - **Why only exact files:** Its code runs in the app's window, where the guard's questions are answered. Code from anywhere else in there could say yes in your place. The package's SHA-256 is therefore compiled into the app and checked on installing and again before loading. A package for an older version is replaced by the one that came with the app.
 - **Consequence:** There is no way yet to load packages made by others. That needs a separate window or frame without access to the app, and is not planned.
-- **Not an extension point of the core:** nothing in the core knows about the eye, except eight switches in the settings.
+- **Not an extension point of the core:** nothing in the core knows about the eye, except its switches in the settings.
 
 ## D-027 · The eye shows only what happens, behind the content
 
@@ -336,10 +336,10 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Status:** Accepted
 - **Decision:**
   - A working mood needs a working agent. This rule is in one place (`mind.ts`) and tested.
-  - It is drawn behind the content. So it can't cover a question, take a click or a focus, whatever goes wrong.
+  - It is drawn behind the content. So it can't cover a question, take a click or a focus, whatever goes wrong. (Since D-029 you can take hold of it, but only where nothing else is.)
   - It never replaces an alert. Questions, refusals and errors look and work the same without it.
   - Text is never rewritten for an effect. Light moves over it through the browser's highlights; loose characters are drawn beside the real, already present word, for a tenth of a second.
-- **Origin:** The wish was the look of hancore.dev. Its own code and its video carry no licence, so nothing of them is used; the eye, its behaviour and the code were made for this project. The font (OFL) and the dark colours (MIT, by the same author) are used under their licences.
+- **Origin:** The wish was the look of hancore.dev. Its own code and its video carry no licence, so nothing of them is used; the eye, its behaviour and the code were made for this project. The typeface (OFL) and the themes (MIT, by the same author) are used under their licences.
 
 ## D-028 · Answers grow in place, without Suspense and endless animations
 
@@ -350,3 +350,25 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
   - Lists and code were rebuilt with every token, which also lost the selection.
   - Endless CSS animations had the window drawn 144 times a second, also when it was minimized.
 - **Decision:** No Suspense; text grows inside the elements that are already there; one slow clock for everything small that moves; the web view is told when the window is minimized.
+
+## D-029 · The second look: a hunter's eye you can move, 28 themes, one typeface
+
+- **Date:** 2026-12-13
+- **Status:** Accepted
+- **Moving the eye:** It stays behind the content. The app looks at what is under the pointer: where there is a word, a button or a card, that gets the click; where there is only background, you take hold of the eye. Otherwise an element on top would have had to swallow clicks and scrolling.
+- **Where the line to your pointer goes, the iris looks.** Your pointer comes before everything else while it moves; only reading is not interrupted. When the eye looks back at its work, the line grows faint, so the two never disagree. The pupil stays between the lids in every direction, because an eye whose pupil is hidden doesn't seem to look at anything, and a blink passes over it without moving it.
+- **Themes carry meaning too:** A terminal theme may have a red that is blue. Allowed, asking, refused and "refusals off" therefore take a colour from the theme only if it has the right hue, and ours otherwise. Every colour that carries text has a contrast of at least 4.5 on every background of its theme. A test holds all 28 to both.
+- **Typeface:** Recursive, cut to a form between sans and mono for text and a mono one for code. It has the shapes of a terminal, reads like text, and its zero is an ordinary zero. The sidebar uses it as well, so that the window speaks with one voice.
+- **The readout shows only facts:** the place of the pupil, the last bytes received, bytes per tenth of a second, progress of a download. A figure that looks like computing but means nothing was left out on purpose.
+- **Reading again never touches the text:** the browser lays colours over it (custom highlights), so a word that is "gone" is transparent and still there to select, copy, search and read aloud. Scrolling only moves it; the line looks its place up again each time.
+- **Origin:** the line to the pointer, the figures and the box for themes follow ideas of hancore.dev, the characters in a message box an idea from a chat program. All of it was written here.
+
+## D-030 · Pages are built from cards, and from the app's own controls
+
+- **Date:** 2026-12-13
+- **Status:** Accepted
+- **Why:** Lists divided by lines, the browser's own drop-down lists and its hover texts made the pages look like documents, and they didn't follow a theme.
+- **Decision:** A page is made of parts (`Part`, `Setting` in `parts/controls.tsx`): a name, a sentence, one card. Drop-down lists, sliders, hover texts and resize edges are our own and can be used with the keyboard. Settings have three parts instead of one long page.
+- **Found on the way:**
+  - Every change of a setting stopped the package and started it again, because the app compared objects instead of the switch itself.
+  - A conversation could open a little above its end when the typeface or the message box changed at that moment. Only your own scrolling stops the following now.

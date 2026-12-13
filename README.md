@@ -20,9 +20,9 @@ On this machine a ready-to-run copy is in `dist\`. It keeps all its data in `dis
 | Command line | `dist\agent.exe` in any project folder; `agent help` lists the commands. It shares sessions and the loaded model with the app |
 | Start fresh | Delete `dist\home\settings.json` to walk through the first-start setup again |
 
-Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes and activity, `Ctrl+B` sidebar, `@` mention a file, `/` commands, `Esc` stop.
+Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes and activity, `Ctrl+B` sidebar, `@` mention a file, `/` commands, `Esc` stop. Drag the edge of the sidebar to make it wider; double-click it for the usual width.
 
-## What works (2026-12-12)
+## What works (2026-12-13)
 
 | Area | What it does | How it was checked |
 |---|---|---|
@@ -35,21 +35,27 @@ Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes
 | Protection | Rules for files, commands, sites; enforced sandbox; a test that tries to break out; a log of every decision | The self-test runs in the app; its known limits are listed below |
 | Models | Catalog with hardware fit, your own GGUF files, Hugging Face search, other local engines (Colibri, LM Studio, Ollama, …) | Catalog and own files used; an external engine was used for the benchmark |
 | Resources | The model loads while you type and unloads after 10 minutes unused; idle CPU about 0.1% of one core; a minimized window draws nothing | Measured, see [benchmarks](docs/benchmarks.md) |
-| The eye (optional) | A companion made of the characters it reads, with a terminal look; see below | In the real app with a real model: over 50 checks, from selecting text while it is written to a package that breaks on purpose |
+| The eye (optional) | A hunter's eye made of the characters it reads, 28 themes and a terminal look; see below | Over 100 checks with a real mouse and keyboard; questions, refusals and a real answer in the real app |
 
 ### The eye and the terminal look
 
-An optional package of 134 KB. Install it under **Settings → Eye and terminal look**; it can be switched off or removed at any time, and then nothing of it is left on the page.
+An optional package of 130 KB. Install it under **Settings → Look and motion**. It can be switched off or removed at any time, and then nothing of it is left on the page.
 
-- **It shows what really happens.** It reads your request, follows the answer as it is written, looks at the step that runs, waits with you at a question, narrows when something is refused. Every number it shows comes from the core. It never looks busy when the agent isn't, and it is not a safety feature: questions and warnings look and work the same without it.
-- **It stays out of the way.** It lives in the margin, behind the text, takes no clicks and no focus. Without enough room it becomes five characters in the status line. It dozes off after 45 seconds, leaves after 4 minutes, and withdraws while you scroll or select.
-- **Every part has its own switch:** colours and font, status line, the eye, reading your request, following the answer, idle life, loose characters, low motion, and three sizes. Windows' own setting for less motion is respected.
-- **Read again:** the small eye under an answer goes through it with you, word by word. `Esc` stops it.
+- **28 themes.** The button in the message box opens them: type to filter, the arrow keys show each one at once, `Enter` keeps it, `Esc` brings back the old one. `/theme` and `Ctrl+K` open the same box. Whatever the theme, allowed stays green, asking yellow, refused red and "refusals off" orange, and all text can be read.
+- **A hunter's eye.** Half-shut lids, a slit, an iris like embers. It reads your request, follows the answer as it is written, looks at the step that runs, goes wide when a question waits for you and turns red for a moment when something is refused. With refusals off it burns hotter.
+- **Put it where you like.** Drag it anywhere in the window, pull its corner to resize it, double-click to send it back, or right-click for a menu. The settings do the same with the keyboard. It stays behind the text and steps back where words lie over it.
+- **A line to your pointer,** and the iris goes with it wherever you move. While the agent works it looks back at the work as soon as you rest, and the line grows faint. A readout on a thread above the eye shows where the pupil is, the last bytes that really came from the model, and how many in each tenth of a second. Nothing in it is made up.
+- **Read it again:** the small eye under an answer goes through it with you. The words fly into the eye and come back glowing a few seconds later. You can scroll, select and copy meanwhile; the text itself is never touched. `Esc` stops it. The menu of a session does the same with the whole conversation.
+- **Characters in the message box** lie faintly behind your text and light up around the pointer or a finger.
+- **Every part has its own switch,** and one for low motion. Windows' own setting for less motion is respected.
+
+It never looks busy when the agent isn't, it takes no focus, and it is not a safety feature: questions and warnings look and work the same without it.
 
 ## Known limits
 
 - **Small models make mistakes.** On a 4 GB GPU the agent runs a 4B model. It fixes small, testable problems reliably. It can misread a request with several conditions, and tests don't catch what nobody tests.
 - **Sandbox, Windows:** name lookups and pings are answered by Windows itself for every account, so a little data could leave that way; the guard asks before commands that do either. Commands can read (not change) other projects you opened in the app.
+- **Harmless-looking commands:** the rules let commands such as `echo`, `type`, `new-item` and `git commit` through without a look at what they write or read, also in *Plan only* and *Ask first*. So `echo text > file` can change a file there. Outside your project the enforced sandbox stops it; without the sandbox nothing does.
 - **Encrypted traffic** is seen by site, not by content.
 - **macOS** has not been tested and has no enforced sandbox yet. The desktop app has only been built for Windows. On Linux (Ubuntu 24.04 in WSL) the command line was tested: all tests, the sandbox with extra escape attempts, and a real task on the processor alone.
 - **Studio on Linux and macOS:** its capture tool is only built for Windows so far.

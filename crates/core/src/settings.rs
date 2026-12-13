@@ -47,26 +47,42 @@ pub struct Effects {
     pub on: bool,
     /// Terminal look: font, colours, prompt
     pub theme: bool,
+    /// Which of its colours: the name of a theme in the package. Empty: the one that fits light or dark
+    pub scheme: String,
     /// Status line under the main frame
     pub line: bool,
     pub eye: bool,
+    /// Where you put the eye: how far from left and top, 0 to 1. None: where it finds room by itself
+    pub place: Option<(f32, f32)>,
+    /// Width of the eye in pixels
+    pub width: u32,
     /// It reads your request when it arrives
     pub scan: bool,
     /// It follows the answer and the running step
     pub track: bool,
     /// It blinks, glances, follows the pointer and dozes off
     pub idle: bool,
+    /// The characters it is made of rise from bottom to top
+    pub rise: bool,
+    /// A line from the eye to the pointer
+    pub pointer: bool,
+    /// What the eye and the model really do, in figures above the eye
+    pub gauge: bool,
+    /// When it reads an answer again, the words vanish and come back
+    pub replay: bool,
     /// New words settle out of loose characters
     pub reveal: bool,
+    /// A band of loose characters passes when another page or session opens
+    pub zap: bool,
+    /// Characters in the message box that light up around the pointer
+    pub field: bool,
     /// Poses instead of movements
     pub calm: bool,
-    /// Size of the eye: 1 small, 2 medium, 3 large
-    pub size: u8,
 }
 
 impl Default for Effects {
     fn default() -> Effects {
-        Effects { on: false, theme: true, line: true, eye: true, scan: true, track: true, idle: true, reveal: true, calm: false, size: 2 }
+        Effects { on: false, theme: true, scheme: String::new(), line: true, eye: true, place: None, width: 220, scan: true, track: true, idle: true, rise: true, pointer: true, gauge: true, replay: true, reveal: true, zap: true, field: true, calm: false }
     }
 }
 
@@ -116,8 +132,9 @@ mod tests {
     #[test]
     fn settings_from_before_the_effects_still_load() {
         let s: Settings = serde_json::from_str(r#"{ "model": "qwen3-4b-2507", "verify": false }"#).unwrap();
-        assert!(!s.verify && !s.effects.on && s.effects.eye && s.effects.size == 2, "the package is off until you switch it on");
-        let s: Settings = serde_json::from_str(r#"{ "effects": { "on": true, "idle": false } }"#).unwrap();
-        assert!(s.effects.on && !s.effects.idle && s.effects.reveal);
+        assert!(!s.verify && !s.effects.on && s.effects.eye && s.effects.width == 220, "the package is off until you switch it on");
+        // from its first version, which had three sizes instead of a width
+        let s: Settings = serde_json::from_str(r#"{ "effects": { "on": true, "idle": false, "size": 3 } }"#).unwrap();
+        assert!(s.effects.on && !s.effects.idle && s.effects.reveal && s.effects.pointer && s.effects.place.is_none());
     }
 }

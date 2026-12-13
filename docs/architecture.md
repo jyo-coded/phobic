@@ -75,15 +75,22 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 ### An optional package
 
 ```
- packages/eye ──build──► eye-1.0.0.zip + its SHA-256 ──► the SHA-256 is compiled into the app
+ packages/eye ──build──► eye-2.0.0.zip + its SHA-256 ──► the SHA-256 is compiled into the app
                                    │
  Settings: Install ──► checked ──► home/packages/eye.zip ──checked again──► /extra/eye/… inside the window
                                                                                   │
-        events of the core ──► interface draws them ──► `extra.ts` passes them on ─┘──► draws in `.stage`
+        events of the core ──► interface draws them ──► `extra.ts` passes them on ─┘──► draws in its places
 ```
 
-- `ui/src/extra.ts` is the only connection. It gives the package one empty element **behind** the content of the main frame, the events of the session on screen after they were drawn, and a way to look at the current state. The package can't send anything to the core through it.
-- If the package fails anywhere, also in its own timers, it is stopped, its element is emptied, and the app says so once.
+- `ui/src/extra.ts` is the only connection. Through it the package gets
+  - two empty layers as large as the window: one **behind** all content (`.stage`), one above it for lines too thin to cover anything (`.over`). Neither takes a click;
+  - three empty places: behind the text of the message box, beside its buttons, and in the settings;
+  - the events of the session on screen, after they were drawn, and a way to look at the current state;
+  - a way to keep its own switches, and to ask for light or dark. It can't send anything else to the core.
+- The window is built from back to front: backgrounds, `.stage`, content, `.over`. So the eye can be anywhere, also under the sidebar, and still never lies on a word or a button.
+- If the package fails anywhere, also in its own timers, it is stopped, its places are emptied, and the app says so once.
+- Inside the package: `mind.ts` decides the mood (no page, no clock, tested), `eye.ts` draws it, `sight.ts` finds and reads words, `tie.ts` draws the lines, `telling.ts` says what is going on, `field.ts` the characters in the message box, `themes.ts` the colours (tested), `picker.ts` the choice of them, `index.ts` connects all of it. Everything that moves asks `pace.ts` for its next picture, so that all of it is drawn at once.
+- Hover texts are the app's own (`parts/tip.ts`): one element for the whole window, for everything with `data-tip`.
 - Small things that move (spinner, strokes, new words) share one slow clock, `parts/beat.ts`. There is no endless CSS animation in the main frame, because each one has the window drawn at the full rate of the screen.
 - The interface has no `<Suspense>`. Whenever something inside one loads, it takes everything off the page for a moment, and with it the scroll position, the selection and the focus.
 - While an answer is written, its text grows in place: what is on screen keeps its elements.
@@ -92,7 +99,7 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 
 | Layer | Holds | Doesn't |
 |---|---|---|
-| Policy (all systems, all modes) | Secrets, system folders, Git's own files, downloads that run at once, weakening security, deleting whole folders (asks) | It judges what a command *says*, not what a program does inside |
+| Policy (all systems, all modes) | Secrets, system folders, Git's own files, downloads that run at once, weakening security, deleting whole folders (asks) | It judges what a command *says*, not what a program does inside. It doesn't look at where harmless-looking commands such as `echo` or `type` write and read ([known limits](../README.md#known-limits)) |
 | Sandbox, Windows | Own account; can't open your profile; writes only in the project (capability per project); network filters below the firewall; own desktop and clipboard; can't touch its own controller | Name lookups and pings; reading other projects you opened |
 | Sandbox, Linux | Own view of the files: personal folders, other projects and other drives don't exist in it, everything but the project is read-only, `.git` can't be swapped; no network device, only a socket to the guard; own process list; no display | Reading system files and unusual top-level folders (such as `/data`); kernel flaws |
 | Proxy | Every site is judged and logged with its traffic; private addresses refused, also behind names | Contents of encrypted connections |

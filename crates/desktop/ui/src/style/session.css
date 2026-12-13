@@ -32,28 +32,29 @@
 .engine .what div + div { color: var(--ink-3); font-size: 11.5px; }
 
 /* ---------------------------------------------------------------- top bar */
-.bar .title { font: 600 13px/1 var(--title); max-width: 38vw; padding: 6px 7px; border-radius: 5px; }
+.bar .title { font: 600 13px/1.2 var(--title); max-width: 38vw; padding: 6px 8px; border-radius: var(--r1); }
 .bar button.title:hover { background: var(--hover); }
 .bar input.title { width: 320px; background: var(--sheet); border: 0; box-shadow: inset 0 0 0 1.5px var(--need); outline: none; user-select: text; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: var(--r1); color: var(--ink-2); font-size: 12.5px; white-space: nowrap; min-width: 0; transition: background var(--fast), color var(--fast); }
 button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
-.meter { width: 34px; height: 4px; border-radius: 2px; background: var(--press); overflow: hidden; }
+.meter { width: 34px; height: 4px; border-radius: var(--pill); background: var(--press); overflow: hidden; }
 .meter i, .big-meter i, .progress i { display: block; height: 100%; width: 100%; transform: scaleX(var(--part, 0)); transform-origin: left; }
 .meter i { background: var(--ink-2); transition: transform 500ms var(--ease), background var(--calm); }
 .meter.high i { background: var(--need); } .meter.full i { background: var(--bad); }
 
 /* ---------------------------------------------------------------- transcript */
 .session { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; }
-.scroll { flex: 1; overflow: hidden auto; padding: 26px 28px 230px; scrollbar-gutter: stable; overflow-anchor: none; }
+/* it ends above the message box, with room for what an extra may put in between */
+.scroll { flex: 1; overflow: hidden auto; padding: 26px 28px calc(var(--dock, 100px) + var(--above-dock, 64px) + 20px); scrollbar-gutter: stable; overflow-anchor: none; }
 .column { max-width: 744px; margin: 0 auto; }
 .turn { content-visibility: auto; contain-intrinsic-size: auto 400px; padding-bottom: 30px; }
 .turn:nth-last-child(1 of .turn) { content-visibility: visible; padding-bottom: 8px; }
 .you { display: flex; justify-content: flex-end; margin: 0 0 20px 12%; position: relative; }
-.you .words { background: var(--raised); border: 1px solid var(--line); border-radius: 14px 14px 4px 14px; padding: 9px 14px; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
+.you .words { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r3) var(--r3) 5px var(--r3); padding: 9px 14px; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
 .you .files { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .you .tools { position: absolute; right: 2px; top: 100%; display: flex; opacity: 0; transition: opacity var(--fast); background: var(--sheet); border-radius: var(--r1); z-index: 2; }
 .you:hover .tools, .you:focus-within .tools { opacity: 1; }
-.file { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 5px; background: var(--hover); font-size: 12.5px; max-width: 100%; }
+.file { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: calc(var(--r1) - 1px); background: var(--hover); font-size: 12.5px; max-width: 100%; }
 
 .prose { font-size: 14.5px; line-height: 1.65; color: var(--ink); overflow-wrap: break-word; margin: 4px 0 14px; max-width: 72ch; }
 .prose > * + * { margin-top: 0.75em; }
@@ -92,7 +93,8 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .code > header { display: flex; align-items: center; height: 32px; padding: 0 4px 0 13px; color: var(--ink-3); font-size: 12px; }
 .code > header .icon { margin-left: auto; width: 26px; height: 26px; }
 .code pre { font: 12.5px/1.6 var(--mono); padding: 2px 14px 13px; overflow-x: auto; tab-size: 4; font-feature-settings: "calt" 0; }
-.hljs-keyword, .hljs-built_in, .hljs-type, .hljs-selector-tag, .hljs-tag .hljs-name, .hljs-literal { color: var(--code-kw); }
+.hljs-keyword, .hljs-selector-tag, .hljs-tag .hljs-name, .hljs-literal { color: var(--code-kw); }
+.hljs-built_in, .hljs-type { color: var(--code-type, var(--code-kw)); }
 .hljs-string, .hljs-regexp, .hljs-addition { color: var(--code-str); }
 .hljs-number, .hljs-symbol, .hljs-attr, .hljs-attribute, .hljs-variable.constant_ { color: var(--code-num); }
 .hljs-title, .hljs-section, .hljs-selector-class, .hljs-selector-id { color: var(--code-fn); }
@@ -124,7 +126,7 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .busy { display: flex; align-items: center; gap: 10px; min-height: 30px; color: var(--ink-2); }
 /* three strokes that rise and fall while the model works */
 .pulse { width: 16px; height: 14px; display: flex; gap: 2.5px; align-items: center; flex: none; }
-.pulse i { width: 3px; height: 12px; border-radius: 2px; background: var(--mode, var(--ink-2)); }
+.pulse i { width: 3px; height: 12px; border-radius: var(--pill); background: var(--mode, var(--ink-2)); }
 
 .thought { margin: 2px 0 12px; }
 .thought > button { display: flex; align-items: center; gap: 8px; color: var(--ink-3); min-height: 26px; border-radius: 5px; }
@@ -138,7 +140,7 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .notice.warning > svg.i { color: var(--need); }
 .ending { display: flex; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12.5px; min-height: 28px; }
 .ending .sum { margin-right: 6px; }
-.ending .again { opacity: 0; transition: opacity var(--fast); }
+.ending .again { opacity: 0.6; transition: opacity var(--fast); }
 .turn:hover .again, .again:focus-visible { opacity: 1; }
 
 /* ---------------------------------------------------------------- diffs */
@@ -157,11 +159,15 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 /* ---------------------------------------------------------------- message box */
 .dock { position: absolute; left: 0; right: 12px; bottom: 0; padding: 0 28px 20px; pointer-events: none; z-index: 5; }
 .dock > div { max-width: 772px; margin: 0 auto; pointer-events: auto; }
+/* what scrolls on below the box is not worth reading */
+.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 64px; z-index: -1; background: linear-gradient(transparent, var(--sheet) 36px); }
 /* the one real glass surface: the conversation shows through, blurred, as it scrolls under the box */
-.composer { --mode: var(--ink-2); position: relative; backdrop-filter: blur(22px) saturate(1.5); border-radius: var(--r3); background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); transition: border-color var(--calm), box-shadow var(--calm); }
+.composer { --mode: var(--ink-2); position: relative; isolation: isolate; backdrop-filter: blur(22px) saturate(1.5); border-radius: var(--r3); background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); transition: border-color var(--calm), box-shadow var(--calm); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--ink) 30%, transparent); }
 .composer.off { --mode: var(--ember); border-color: color-mix(in srgb, var(--ember) 45%, transparent); }
 .composer.off:focus-within { border-color: color-mix(in srgb, var(--ember) 75%, transparent); }
+.composer > .place { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.composer .row > .place { display: flex; min-width: 0; } .place:empty { display: none; }
 .composer textarea { display: block; width: 100%; min-height: 50px; max-height: 38vh; resize: none; border: 0; background: none; outline: none; padding: 15px 18px 6px; font-size: 14.5px; line-height: 1.55; user-select: text; }
 .composer .row { display: flex; align-items: center; gap: 2px; padding: 4px 8px 8px 9px; }
 .composer .row .chip { height: 30px; }
@@ -169,17 +175,17 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .composer .chip.off { color: var(--ember); background: var(--ember-tint); }
 .composer .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px 0; }
 .composer .file button { margin-right: -3px; border-radius: 3px; color: var(--ink-3); }
-.send { width: 32px; height: 32px; border-radius: 16px; display: grid; place-items: center; background: var(--solid); color: var(--on-solid); margin-left: 6px; transition: opacity var(--fast), transform var(--fast), background var(--calm); }
+.send { width: 32px; height: 32px; flex: none; border-radius: var(--pill); display: grid; place-items: center; background: var(--solid); color: var(--on-solid); margin-left: 6px; transition: opacity var(--fast), transform var(--fast), background var(--calm); }
 .composer.off .send { background: var(--ember); color: #1b1a19; }
 .send:active { transform: scale(0.92); } .send:disabled { opacity: 0.3; }
 .send.stop svg { fill: currentColor; width: 12px; height: 12px; }
 .dropping .composer { border-color: var(--need); }
 .queue { display: grid; gap: 5px; margin-bottom: 8px; justify-items: end; }
-.queue > div { display: flex; gap: 8px; align-items: center; max-width: 80%; padding: 6px 12px; border-radius: 12px; color: var(--ink-2); background: var(--lifted); border: 1px solid var(--line-2); animation: rise var(--calm) var(--ease); }
-.jump { position: absolute; left: 50%; top: -44px; transform: translateX(-50%); width: 32px; height: 32px; border-radius: 16px; display: grid; place-items: center; background: var(--lifted); border: 1px solid var(--line-2); box-shadow: var(--shadow); animation: rise var(--calm) var(--ease); }
+.queue > div { display: flex; gap: 8px; align-items: center; max-width: 80%; padding: 6px 12px; border-radius: var(--r2); color: var(--ink-2); background: var(--lifted); border: 1px solid var(--line-2); animation: rise var(--calm) var(--ease); }
+.jump { position: absolute; left: 50%; top: -44px; transform: translateX(-50%); width: 32px; height: 32px; border-radius: var(--pill); display: grid; place-items: center; background: var(--lifted); border: 1px solid var(--line-2); box-shadow: var(--shadow); animation: rise var(--calm) var(--ease); }
 
 /* a question that waits for you */
-.ask { margin-bottom: 10px; border-radius: 16px; background: var(--lifted); border: 1px solid color-mix(in srgb, var(--need) 42%, var(--line-2)); box-shadow: var(--shadow); overflow: hidden; animation: rise var(--calm) var(--ease); }
+.ask { margin-bottom: 10px; border-radius: var(--r3); background: var(--lifted); border: 1px solid color-mix(in srgb, var(--need) 42%, var(--line-2)); box-shadow: var(--shadow); overflow: hidden; animation: rise var(--calm) var(--ease); }
 .ask .top { padding: 13px 16px 10px; }
 .ask h3 { font: 600 14px/1.4 var(--title); display: flex; gap: 9px; align-items: center; }
 .ask h3 svg.i { color: var(--need); }
@@ -192,22 +198,22 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .ask .row input { flex: 1; min-width: 160px; }
 
 /* ---------------------------------------------------------------- start of a session */
-.hello { min-height: calc(100vh - 330px); display: grid; align-content: center; justify-items: start; }
+.hello { min-height: calc(100vh - var(--dock, 100px) - var(--above-dock, 64px) - 120px); display: grid; align-content: center; justify-items: start; }
 .hello h1 { font: 600 26px/1.25 var(--title); letter-spacing: -0.015em; text-wrap: balance; }
 .hello p { color: var(--ink-2); margin-top: 8px; font-size: 14.5px; max-width: 56ch; line-height: 1.6; }
-.hello .ideas { display: grid; gap: 2px; margin: 22px 0 0 -10px; }
-.hello .ideas button { display: flex; align-items: center; gap: 11px; min-height: 34px; padding: 4px 12px 4px 10px; border-radius: var(--r1); color: var(--ink-2); font-size: 14px; }
+.hello .ideas { margin-top: 24px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--card, var(--raised)); overflow: clip; justify-self: stretch; }
+.hello .ideas button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 16px; color: var(--ink-2); font-size: 14px; }
+.hello .ideas button + button { border-top: 1px solid var(--line); }
 .hello .ideas button:hover { background: var(--hover); color: var(--ink); }
 
 /* ---------------------------------------------------------------- side panel */
 .panel { width: var(--panel, 430px); flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; position: relative; background: var(--sheet); animation: show var(--calm); }
-.panel .grip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 3; }
-.panel .grip:hover, .panel .grip.on { background: linear-gradient(90deg, transparent 3px, var(--need) 3px 5px, transparent 5px); }
+.panel > .grip { left: -5px; }
 .panel > header { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); flex: none; }
 .tab { height: 28px; padding: 0 10px; border-radius: var(--r1); color: var(--ink-3); font-weight: 500; }
 .tab:hover { color: var(--ink); } .tab.on { background: var(--hover); color: var(--ink); }
 .panel .inside { flex: 1; overflow: auto; padding: 12px 14px 20px; min-height: 0; }
-.panel .diff { --diff-height: none; }
+.panel .diff { --diff-height: none; } .panel .set { padding-inline: 0; }
 .changed { border-radius: var(--r1); }
 .changed > .row { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 0 4px 0 8px; border-radius: var(--r1); width: 100%; }
 .changed > .row:hover { background: var(--hover); }
@@ -227,7 +233,7 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .facts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 18px; color: var(--ink-2); }
 .facts dt { color: var(--ink-3); }
 .facts dd { overflow-wrap: anywhere; }
-.big-meter { height: 8px; border-radius: 4px; background: var(--press); overflow: hidden; margin: 8px 0 7px; }
+.big-meter { height: 8px; border-radius: var(--pill); background: var(--press); overflow: hidden; margin: 8px 0 7px; }
 .big-meter i { background: var(--ink-2); transition: transform 500ms var(--ease); }
 
 @media (max-width: 1100px) { .panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: var(--shadow-menu); max-width: calc(100% - 40px); } }

@@ -3,7 +3,7 @@ import type * as C from "@core";
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { call, type Probe } from "../api";
 import { EventLine } from "../parts/Panel";
-import { ask, Choice, Pulse, Toggle } from "../parts/controls";
+import { ask, Choice, Part, Pulse, Setting, Toggle } from "../parts/controls";
 import { Icon } from "../parts/Icon";
 import { act, app, refresh, saveSettings, set, toast } from "../state";
 
@@ -46,7 +46,7 @@ export function Protection() {
         <h1>Protection</h1>
         <p class="lead">Everything the agent does passes these layers, whatever the model says and whether refusals are on or off.</p>
 
-        <div class="layers">
+        <div class="card layers">
           <div class="layer held">
             <Icon name="shield-check" /><h3>The guard checks every step</h3>
             <p>Reading, writing, commands and web pages are judged before they happen. Keys, passwords, browser data and system folders are off limits. Nothing the model says can change these rules.</p>
@@ -78,28 +78,19 @@ export function Protection() {
         </div>
 
         <Show when={app.sandbox?.enforced}>
-          <h2>Does it hold?</h2>
-          <p class="sub">The app tries to break out of its own sandbox and shows what happened. It takes a few seconds.</p>
-          <Show when={probes()}>
-            {(list) => (
-              <>
-                <p style="margin-bottom: 6px"><Show when={failed()} fallback="Everything that can be enforced held."><span class="minus">{failed()} attempts got through. Run the setup again.</span></Show></p>
-                <div class="probes">
-                  <For each={list()}>
-                    {(p) => (
-                      <div class={`probe ${p.pass ? "held" : p.known_limit ? "limit" : "open"}`}>
-                        <Icon name={p.pass ? "check" : p.known_limit ? "info" : "x"} small /><span>{p.what}</span><span class="d">{p.detail}</span>
-                      </div>
-                    )}
-                  </For>
+          <Part name="Does it hold?" about="The app tries to break out of its own sandbox and shows what happened.">
+            <Setting name={probes() ? (failed() ? `${failed()} attempts got through` : "Everything that can be enforced held") : "Try it now"} about={probes() && failed() ? "Run the setup again." : "It takes a few seconds."}>
+              <button class="btn quiet" disabled={!!work()} onClick={remove}>Remove the sandbox…</button>
+              <button class="btn" disabled={!!work()} onClick={test}><Show when={work() === "test"} fallback={<Icon name="play" small />}><Pulse /></Show>{probes() ? "Try again" : "Try to break out"}</button>
+            </Setting>
+            <For each={probes()}>
+              {(p) => (
+                <div class={`probe ${p.pass ? "held" : p.known_limit ? "limit" : "open"}`}>
+                  <Icon name={p.pass ? "check" : p.known_limit ? "info" : "x"} small /><span>{p.what}</span><span class="d">{p.detail}</span>
                 </div>
-              </>
-            )}
-          </Show>
-          <div style="display: flex; gap: 8px; margin-top: 12px; align-items: center">
-            <button class="btn" disabled={!!work()} onClick={test}><Show when={work() === "test"} fallback={<Icon name="play" small />}><Pulse /></Show>{probes() ? "Try again" : "Try to break out"}</button>
-            <button class="btn quiet" disabled={!!work()} onClick={remove}>Remove the sandbox…</button>
-          </div>
+              )}
+            </For>
+          </Part>
         </Show>
 
         <Sites />
@@ -119,28 +110,29 @@ function Sites() {
     setName("");
   };
   const Site = (p: { host: string; k: "allowed_hosts" | "blocked_hosts" }) => (
-    <span class="site" classList={{ blocked: p.k === "blocked_hosts" }}>{p.host}
-      <button class="icon small" aria-label={`Forget ${p.host}`} title="Forget" onClick={() => saveSettings({ [p.k]: app.settings[p.k].filter((h) => h !== p.host) } as Partial<C.Settings>)}><Icon name="x" small /></button>
+    <span class="site" classList={{ blocked: p.k === "blocked_hosts" }}><Icon name={p.k === "blocked_hosts" ? "x" : "check"} small />{p.host}
+      <button class="icon small" aria-label={`Forget ${p.host}`} data-tip="Forget" onClick={() => saveSettings({ [p.k]: app.settings[p.k].filter((h) => h !== p.host) } as Partial<C.Settings>)}><Icon name="x" small /></button>
     </span>
   );
   return (
-    <>
-      <h2>Sites</h2>
-      <p class="sub">Your own rules, on top of the built-in ones. Subdomains are included.</p>
-      <div class="set">
-        <div class="about"><div>Hold every connection</div><p>Nothing leaves without your yes, not even to sites that are normally open. Good for looking at what a program does.</p></div>
+    <Part name="Sites" about="Your own rules, on top of the built-in ones. Subdomains are included.">
+      <Setting name="Hold every connection" about="Nothing leaves without your yes, not even to sites that are normally open. Good for looking at what a program does.">
         <Toggle on={app.settings.hold_connections} label="Hold every connection" onChange={(v) => void saveSettings({ hold_connections: v })} />
+      </Setting>
+      <div class="pile">
+        <Show when={app.settings.allowed_hosts.length + app.settings.blocked_hosts.length}>
+          <div class="sites">
+            <For each={app.settings.allowed_hosts}>{(h) => <Site host={h} k="allowed_hosts" />}</For>
+            <For each={app.settings.blocked_hosts}>{(h) => <Site host={h} k="blocked_hosts" />}</For>
+          </div>
+        </Show>
+        <form class="inline" onSubmit={(e) => { e.preventDefault(); if (ok()) add("allowed_hosts"); }}>
+          <input class="field" placeholder="example.com" aria-label="Site" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+          <button class="btn" disabled={!ok()}>Always allow</button>
+          <button type="button" class="btn" disabled={!ok()} onClick={() => add("blocked_hosts")}>Block</button>
+        </form>
       </div>
-      <div class="sites">
-        <For each={app.settings.allowed_hosts}>{(h) => <Site host={h} k="allowed_hosts" />}</For>
-        <For each={app.settings.blocked_hosts}>{(h) => <Site host={h} k="blocked_hosts" />}</For>
-      </div>
-      <form class="addsite" onSubmit={(e) => { e.preventDefault(); if (ok()) add("allowed_hosts"); }}>
-        <input class="field" placeholder="example.com" aria-label="Site" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <button class="btn" disabled={!ok()}>Always allow</button>
-        <button type="button" class="btn" disabled={!ok()} onClick={() => add("blocked_hosts")}>Block</button>
-      </form>
-    </>
+    </Part>
   );
 }
 
@@ -153,18 +145,16 @@ function Log() {
   const list = createMemo(() => all().filter((e) => (show() === "all" || (show() === "deny" && e.verdict === "deny") || (show() === "you" && e.decided_by === "you") || (show() === "network" && e.layer === "network")) && `${e.target} ${e.action}`.toLowerCase().includes(words().toLowerCase())));
   const older = async () => setMore([...more(), ...((await act("events", { id: null, before: all()[all().length - 1].id })) ?? [])]);
   return (
-    <>
-      <h2>Log</h2>
-      <p class="sub">Every decision in all sessions of the last 90 days. It stays on this computer.</p>
+    <Part name="Log" about="Every decision in all sessions of the last 90 days. It stays on this computer.">
       <div class="filters">
         <Choice label="Show" value={show()} onChange={setShow} options={[["all", "All"], ["deny", "Refused"], ["you", "Asked you"], ["network", "Connections"]]} />
         <input class="field" placeholder="Filter" aria-label="Filter" value={words()} onInput={(e) => setWords(e.currentTarget.value)} />
       </div>
       <div class="log">
         <For each={list()} fallback={<div class="empty">{first.loading ? "" : all().length ? "Nothing matches." : "Nothing has been checked yet."}</div>}>{(e) => <EventLine e={e} />}</For>
-        <Show when={all().length && all().length % 200 === 0}><button class="btn small" style="margin-top: 10px" onClick={older}>Show older</button></Show>
+        <Show when={all().length && all().length % 200 === 0}><button class="btn small" style="margin: 10px 8px" onClick={older}>Show older</button></Show>
       </div>
-    </>
+    </Part>
   );
 }
 

@@ -52,9 +52,21 @@ export type Effects = { on: boolean,
  */
 theme: boolean, 
 /**
+ * Which of its colours: the name of a theme in the package. Empty: the one that fits light or dark
+ */
+scheme: string, 
+/**
  * Status line under the main frame
  */
 line: boolean, eye: boolean, 
+/**
+ * Where you put the eye: how far from left and top, 0 to 1. None: where it finds room by itself
+ */
+place: [number, number] | null, 
+/**
+ * Width of the eye in pixels
+ */
+width: number, 
 /**
  * It reads your request when it arrives
  */
@@ -68,17 +80,37 @@ track: boolean,
  */
 idle: boolean, 
 /**
+ * The characters it is made of rise from bottom to top
+ */
+rise: boolean, 
+/**
+ * A line from the eye to the pointer
+ */
+pointer: boolean, 
+/**
+ * What the eye and the model really do, in figures above the eye
+ */
+gauge: boolean, 
+/**
+ * When it reads an answer again, the words vanish and come back
+ */
+replay: boolean, 
+/**
  * New words settle out of loose characters
  */
 reveal: boolean, 
 /**
+ * A band of loose characters passes when another page or session opens
+ */
+zap: boolean, 
+/**
+ * Characters in the message box that light up around the pointer
+ */
+field: boolean, 
+/**
  * Poses instead of movements
  */
-calm: boolean, 
-/**
- * Size of the eye: 1 small, 2 medium, 3 large
- */
-size: number, };
+calm: boolean, };
 
 export type EngineState = { "state": "off" } | { "state": "loading", model: string, } | { "state": "ready", model: string, placement: Placement, context: number, slots: number, seconds: number, note: string, external: boolean, } | { "state": "failed", error: string, };
 

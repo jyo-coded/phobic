@@ -12,7 +12,7 @@ import { Icon } from "./Icon";
 type Piece = { t: string; key: string; wrap: ((c: JSX.Element) => JSX.Element)[] };
 
 const link = (href: string) => (c: JSX.Element) => (
-  <a title={href} onClick={() => askLink(href)}>
+  <a role="link" tabindex="0" data-tip={href} onClick={() => askLink(href)} onKeyDown={(e) => e.key === "Enter" && void askLink(href)}>
     {c}
   </a>
 );

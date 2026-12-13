@@ -1,8 +1,9 @@
 import type * as C from "@core";
 import { createMemo, createSignal, For, Index, Match, Show, Switch } from "solid-js";
-import { act, app, newSession, openSession, pickProject, set, setPalette, toast, type Page } from "../state";
+import { extra } from "../extra";
+import { act, app, newSession, openSession, pickProject, set, setPalette, SIDE, toast, type Page } from "../state";
 import { turning } from "./beat";
-import { ago, ask, gb, IconButton, Menu, MenuButton, type MenuItem } from "./controls";
+import { ago, ask, gb, Grip, IconButton, Menu, MenuButton, type MenuItem } from "./controls";
 import { Icon, type IconName } from "./Icon";
 
 export function sessionMenu(s: C.SessionMeta, rename: () => void): MenuItem[] {
@@ -14,6 +15,7 @@ export function sessionMenu(s: C.SessionMeta, rename: () => void): MenuItem[] {
       await act("update_session", { id: s.id, archived: !was });
       if (!was) toast("Archived.", { action: { label: "Undo", run: () => void act("update_session", { id: s.id, archived: false }) } });
     } },
+    ...(extra() && app.settings.effects.eye && app.open?.meta.id === s.id && app.page === "session" ? [{ label: "Read it again with the eye", icon: "eye" as const, run: () => extra()!.replay(null) }] : []),
     "line",
     { label: "Delete", icon: "trash-2", bad: true, run: async () => {
       if ((await ask({ title: `Delete “${s.title || "Untitled"}”?`, text: "The conversation and the saved file versions for undoing are removed for good. The project's files stay as they are.", yes: "Delete", bad: true })) === "yes") void act("delete_session", { id: s.id });
@@ -37,12 +39,12 @@ function Entry(p: { s: C.SessionMeta }) {
         <button style="display: contents" onClick={() => openSession(p.s.id)} onDblClick={() => setEdit(true)}>
           <span class="state">
             <Switch fallback={<Show when={p.s.pinned}><Icon name="pin" /></Show>}>
-              <Match when={state() === "waiting"}><span class="dot need" title="Waits for your answer" /></Match>
+              <Match when={state() === "waiting"}><span class="dot need" role="img" aria-label="Waits for your answer" data-tip="Waits for your answer" /></Match>
               <Match when={state() !== "idle"}><span class="spin" ref={turning}><Icon name="loader-circle" /></span></Match>
-              <Match when={app.unread[p.s.id]}><span class="dot ok" title="Finished" /></Match>
+              <Match when={app.unread[p.s.id]}><span class="dot ok" role="img" aria-label="Finished" data-tip="Finished" /></Match>
             </Switch>
           </span>
-          <span class="cut" style="flex: 1" title={p.s.title}>{p.s.title || "New session"}</span>
+          <span class="cut" style="flex: 1" data-tip={p.s.title} data-cut>{p.s.title || "New session"}</span>
           <span class="when num">{p.s.turns ? ago(p.s.updated) : ""}</span>
         </button>
         <MenuButton class="icon" label="More" items={() => sessionMenu(p.s, () => setEdit(true))} onOpen={setOpen}><Icon name="ellipsis" small /></MenuButton>
@@ -75,7 +77,7 @@ export function Sidebar() {
   const Nav = (p: { page: Page; icon: IconName; text: string }) => (
     <button class="line" classList={{ on: app.page === p.page }} onClick={() => go(p.page)}>
       <Icon name={p.icon} />{p.text}
-      <Show when={p.page === "protection" && app.sandbox && !app.sandbox.enforced}><span class="dot need" style="margin-left: auto" title="Commands don't run in the sandbox yet" /></Show>
+      <Show when={p.page === "protection" && app.sandbox && !app.sandbox.enforced}><span class="dot need" role="img" style="margin-left: auto" aria-label="Commands don't run in the sandbox yet" data-tip="Commands don't run in the sandbox yet" /></Show>
     </button>
   );
   const projectMenu = (p: C.Project): MenuItem[] => [
@@ -115,7 +117,7 @@ export function Sidebar() {
           {(g) => (
             <section class="group" classList={{ shut: shut().includes(g().key) }}>
               <header>
-                <button class="folder" aria-expanded={!shut().includes(g().key)} onClick={() => flip(g().key)} title={g().project?.path}>
+                <button class="folder" aria-expanded={!shut().includes(g().key)} onClick={() => flip(g().key)} data-tip={g().project?.path}>
                   <Icon name="chevron-down" small class="chev" /><span class="cut">{g().name}</span>
                 </button>
                 <Show when={g().project}>
@@ -160,7 +162,7 @@ function Engine() {
   };
   const size = () => app.status?.model_name ?? (app.settings.engine_url ? "External engine" : "No model yet");
   return (
-    <div class="engine" title={e().state === "ready" ? (e() as any).note : e().state === "failed" ? (e() as any).error : undefined}>
+    <div class="engine" data-tip={e().state === "ready" ? (e() as any).note : e().state === "failed" ? (e() as any).error : undefined}>
       <span class="dot" classList={{ ok: e().state === "ready", bad: e().state === "failed", need: e().state === "loading" }} />
       <div class="what"><div class="cut">{size()}</div><div class="cut">{line()}</div></div>
       <Show when={e().state === "ready"}><IconButton icon="moon" small label="Unload the model and free the GPU" onClick={() => act("unload")} /></Show>
@@ -168,6 +170,12 @@ function Engine() {
     </div>
   );
 }
+
+/** Between the sidebar and the rest */
+export const SideGrip = () => (
+  <Grip label="Width of the sidebar" way={1} value={app.sideWidth} usual={SIDE.usual} min={SIDE.min} max={() => Math.min(SIDE.max, innerWidth * 0.45)}
+    onChange={(px, done) => { set("sideWidth", px); if (done) localStorage.setItem("side-width", String(px)); }} />
+);
 
 export function toggleSide() {
   if (innerWidth <= 860) return set("sideOver", !app.sideOver);

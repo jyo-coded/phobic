@@ -165,7 +165,37 @@ Same 4B model, stories of 500 to 700 words, window visible to the web view, 144 
 
 #### Memory
 
+The figures above are from the first, simpler eye; the next section has those of the second one.
+
 Most of the window's memory is the web view's graphics process. Switches that looked promising in single runs (146 to 196 MB for that process) made no reliable difference.
+
+### 2026-12-13 · the second look: what the new eye costs
+
+The finished app with the 4B model, 1280 × 840, 144 Hz, on mains power. CPU of all the window's processes without the engine, in percent of **one** core; this processor has 16 logical ones, so 80% is 5% of it. "Off" is the app without the package.
+
+| State | Off | On | The first eye |
+|---|---|---|---|
+| At rest, awake | 0.6% | 5.1% | 2.0% |
+| Asleep, after 83 s without you | — | 1.2% | 0.6% |
+| An answer is written (three runs each, in turn) | 21, 22, 27% | 47, 54, 54% | 51 to 55% |
+| The pointer races over the text without a pause | 17% | 63% | no line to it |
+| The pointer races through the message box without a pause | 31% | 71% | no characters there |
+| A long answer is read again | — | 75% | not measured |
+| Speed of the model | 47 to 48 tokens/s | 47 to 48 tokens/s | the same |
+| Graphics (the processor's own), at rest / while it writes | 0.2 / 3.0% | 0.5 / 4.7% | 6% while it writes |
+| Private memory of the window's processes, at rest / while it writes | 399 / 515 MB | 416 / 606 MB | not comparable |
+
+- **At the speed a hand usually has** (about 0.35 px a millisecond), measured on the development page in the same web view: over the text 22% without and 49% with, in the message box 25% and 62%.
+- **The memory** is what the processes reserved, not what lies in RAM. Nearly all of the difference while it writes is in the web view's graphics process, which gives it back.
+- **The iris follows evenly:** between two pictures it moves 1.6 px at most at a slow pointer, 2.5 px at a usual and 3.8 px at a fast one, and it has arrived about a quarter of a second after a sudden jump across the window.
+
+What brought it down while this look was built (the highest figures measured on the way were 81% while writing, 136% while reading again and 100% in the message box):
+
+- One rhythm for everything that moves (`pace.ts`), at most about 72 pictures a second, instead of each part having the window drawn on its own.
+- While words arrive, the eye is drawn in the same pictures as the words.
+- The eye is put together in memory and handed over as one finished image. With canvases laid over each other the graphics process had three times the work.
+- As many pictures as the iris moves visibly, about one for every pixel and a half. Half as many for the characters in the message box while the pointer is slow.
+- Tried and not kept: a layer of its own for those characters saves another 10 points, but the text you type then loses the fine font smoothing that all other text has.
 
 ## Claims carried over from the old attempt (re-tested in spike 1a: the refusal and strength-0 claims held; the "cache kept after a switch" claim did not hold for a shared slot)
 
