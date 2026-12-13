@@ -82,6 +82,7 @@ foreach ($p in $all) {
     Compress-Archive "$dir" "$dir.zip"
 }
 Push-Location $out
-Get-ChildItem *.zip | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content SHA256SUMS -Encoding ascii
+$sums = Get-ChildItem *.zip | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)`n" }
+[IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS'), -join $sums) # line ends that every checking tool understands
 Get-ChildItem *.zip | Format-Table Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } -AutoSize
 Pop-Location
