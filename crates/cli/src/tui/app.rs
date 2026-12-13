@@ -648,13 +648,12 @@ impl App {
                 }
                 self.say(vec![l.cut(w)]);
             }
-            UiEvent::Finished { ok, .. } => {
+            UiEvent::Finished { .. } => {
                 (self.tool, self.draft, self.thinking) = (None, None, None);
                 self.asks.clear();
                 if !self.focused && self.began.elapsed() > Duration::from_secs(8) {
                     self.ring();
                 }
-                let _ = ok;
             }
             UiEvent::SessionGone { .. } => {
                 self.session = None;

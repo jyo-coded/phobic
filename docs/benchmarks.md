@@ -206,3 +206,19 @@ What brought it down while this look was built (the highest figures measured on 
 | Strength 0 token-identical to no adapter (8/8) | same |
 | Mid-conversation switch kept the cache | same; **conflicts with research on cache clearing** |
 | 22 tok/s generation, ~1,000 tok/s prompt; 8 tok/s with default settings | 16k context, q8_0 keys / q4_0 values, flash attention on, `--fit` |
+
+### 2026-12-13 · the command line
+
+Same laptop and model as above, a window of 116 × 42 characters, release build. CPU in percent of **one** of 16 threads, for the program itself. The terminal that shows it needs something too; that was not measured.
+
+| State | CPU | Private memory | Written to the terminal |
+|---|---|---|---|
+| At rest, awake, with the eye | below 0.2% | 4 MB | 1 KB/s |
+| Asleep, after 83 s without you | below 0.2% | 9 MB | nothing |
+| You type and the model loads | 4% | 10 MB | |
+| An answer is written | 1.6 and 2.2% | 9 to 10 MB | 78 KB/s |
+| For comparison, the desktop window with the eye: an answer is written | 47 to 54% | 606 MB | |
+
+- **The model is the load:** 3.1 GB of GPU memory and 94% of the card while it writes, at 44 to 49 tokens/s, as in the desktop app. When the program ends, the GPU is free: checked after leaving, after cancelling and after killing it.
+- **The small task** (a Python file with failing tests) was solved in 6 of 6 runs, judged by the project's own tests: 25, 36, 45 and 62 s with `agent run`, 20 s in a session, and 44 s in a session inside the enforced sandbox.
+- **`abl`, complete:** 11 minutes for the 4B model on the RTX 3050, at 84 °C (its own target is 87 °C, it slows down at 97 °C). On the 48 selection prompts refusals went from 100% to 4% at the recommended strength of 1, with a drift of 0.173.

@@ -180,7 +180,7 @@ impl App {
         if let Some(i) = self.intro {
             return (self.opening(i.elapsed()), None);
         }
-        let (w, look, height) = (self.width(), self.look, self.screen.height - 1);
+        let (w, height) = (self.width(), self.screen.height - 1);
         // from below: first what you need to act, then the eye, then what there is room for
         let eye_on = self.settings.effects.eye;
         let eye_rows = self.eye.rows;
@@ -206,7 +206,6 @@ impl App {
         if let Some(z) = self.zap {
             self.sweep(&mut top, z.elapsed());
         }
-        let _ = look;
         (top, cursor)
     }
 

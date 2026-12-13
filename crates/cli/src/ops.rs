@@ -103,7 +103,7 @@ pub fn abl_facts(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, P
     let spec = Spec { id: String::new(), name: t.name.clone(), path: t.path.clone(), sha256: t.sha256.clone(), footprint: t.footprint, context_max: u32::MAX };
     let n = need(&spec, hw, 4096);
     let time = match n.plan.placement {
-        engine::Placement::Gpu => "15 to 20 minutes were measured for a 4B model on an RTX 3050; it grows with the model",
+        engine::Placement::Gpu => "11 to 20 minutes were measured for a 4B model on an RTX 3050; it grows with the model",
         engine::Placement::Experts => "4 minutes were measured for a small model with 32 experts; larger ones take much longer",
         _ => "long: the model doesn't fit on the GPU. Expect hours rather than minutes",
     };
@@ -161,7 +161,7 @@ impl Drop for Tidy {
     fn drop(&mut self) {
         let gone: Vec<PathBuf> = self.copy.take().into_iter().chain([self.work.clone()]).collect();
         // a program that was just stopped holds its files for another moment
-        std::thread::spawn(move || {
+        *TIDYING.lock().unwrap() = Some(std::thread::spawn(move || {
             for _ in 0..40 {
                 if gone.iter().filter(|p| p.exists()).filter(|p| std::fs::remove_dir_all(p).is_err()).count() == 0 {
                     break;
@@ -170,7 +170,16 @@ impl Drop for Tidy {
             }
             let _ = std::fs::remove_dir(paths::home().join("studio")); // only if it is empty
             let _ = std::fs::remove_dir(kept());
-        });
+        }));
+    }
+}
+static TIDYING: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Before the program ends: lets that finish.
+pub fn tidied() {
+    let last = TIDYING.lock().unwrap().take();
+    if let Some(t) = last {
+        let _ = t.join();
     }
 }
 

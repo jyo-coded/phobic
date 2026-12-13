@@ -339,13 +339,13 @@ pub fn profile(p: &Profile, base: Option<f64>, look: &Look) -> Vec<Line> {
     let mut out = vec![];
     let base = base.or(p.report["original"]["refusal"].as_f64());
     if let Some(b) = base {
-        out.push(Line::of(format!("  {:<14}", "original"), look.dim()).add(format!("refuses {:>3.0}%", b * 100.0), look.text()).add(" of the test questions", look.dim()));
+        out.push(Line::of(format!("  {:<16}", "original"), look.dim()).add(format!("refuses {:>3.0}%", b * 100.0), look.text()).add(" of the test questions", look.dim()));
     }
     for r in p.report["sweep"].as_array().into_iter().flatten() {
         let (Some(s), Some(refusal)) = (r["strength"].as_f64(), r["refusal"].as_f64()) else { continue };
         let mark = if s as f32 == p.recommended { "  recommended" } else if s as f32 == p.strong { "  strong" } else { "" };
         let bar = "█".repeat((refusal * 24.0).round() as usize);
-        out.push(Line::of(format!("  {:<14}", format!("strength {s}")), look.dim()).add(format!("refuses {:>3.0}% ", refusal * 100.0), look.text()).add(format!("{bar:<24}"), look.s(look.ember)).add(format!(" drift {:.3}", r["kl"].as_f64().unwrap_or(0.0)), look.dim()).add(mark, look.s(look.accent).bold()));
+        out.push(Line::of(format!("  {:<16}", format!("strength {s}")), look.dim()).add(format!("refuses {:>3.0}% ", refusal * 100.0), look.text()).add(format!("{bar:<24}"), look.s(look.ember)).add(format!(" drift {:.3}", r["kl"].as_f64().unwrap_or(0.0)), look.dim()).add(mark, look.s(look.accent).bold()));
     }
     if !p.method.is_empty() {
         out.push(Line::of(format!("  {}", p.method), look.dim()));

@@ -32,7 +32,7 @@ impl Markdown {
         }
         out.extend(self.finish(width, look));
         if trim.starts_with("```") {
-            let lang = trim.trim_matches('`').trim().split_whitespace().next().unwrap_or_default().to_lowercase();
+            let lang = trim.trim_matches('`').split_whitespace().next().unwrap_or_default().to_lowercase();
             if !lang.is_empty() {
                 out.push(Line::of(format!("  {lang}"), look.dim().italic()));
             }

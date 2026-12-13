@@ -33,11 +33,27 @@ fn main() {
         args.insert(0, "abl".into());
     }
     find_home();
+    tie_together();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("could not start");
     let code = runtime.block_on(start(args));
     // a key that is being waited for would hold up the end
     runtime.shutdown_background();
+    ops::tidied();
     std::process::exit(code);
+}
+
+/// Whatever this program starts ends with it, also when it is killed or its window is closed: the engine, the tool that
+/// reads a model, commands. Nothing stays behind in memory or on the GPU.
+fn tie_together() {
+    #[cfg(windows)]
+    {
+        if let Some(job) = agentcore::job::Job::new() {
+            job.assign(std::process::id());
+            std::mem::forget(job); // the system closes it when the process is gone
+        }
+        // a program that started us may have had Ctrl+C switched off, and that is inherited
+        unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
+    }
 }
 
 /// The command line can share the data of an app that is somewhere else: a file `agent.home` beside it names the folder.
