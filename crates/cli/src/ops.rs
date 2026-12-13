@@ -1,0 +1,175 @@
+//! What both ways in do (a session, and `agent <command>`): finding models, preparing a profile build, checking. All of
+//! the work itself is the core's, the same the desktop app uses.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use agentcore::app::{self, Footprint, Plan};
+use agentcore::hw::Hardware;
+use agentcore::library::{self, LibraryModel, Spec};
+use agentcore::{download, engine, gguf, paths, profile, sandbox, studio};
+use anyhow::{bail, Context, Result};
+
+use crate::report::need;
+use crate::tui::style::Line;
+use crate::tui::themes::Look;
+use crate::view::{gb, pair};
+
+pub async fn hardware() -> Result<Hardware> {
+    Ok(tokio::task::spawn_blocking(app::scan_hardware).await?)
+}
+
+/// A model by its id, its name, or a part of either that only one has.
+pub fn pick<'a>(list: &'a [LibraryModel], words: &str) -> Result<&'a LibraryModel> {
+    let w = words.trim().to_lowercase();
+    let same: Vec<_> = list.iter().filter(|m| m.id.to_lowercase() == w || m.name.to_lowercase() == w).collect();
+    if let [one] = same[..] {
+        return Ok(one);
+    }
+    let parts: Vec<&str> = w.split_whitespace().collect();
+    let hits: Vec<_> = list.iter().filter(|m| parts.iter().all(|p| format!("{} {}", m.id, m.name).to_lowercase().contains(p))).collect();
+    match hits[..] {
+        [] => bail!("There is no model called `{words}`. /models shows them."),
+        [one] => Ok(one),
+        _ => bail!("`{words}` fits several: {}", hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+/// The model a refusal profile is built for
+#[derive(Clone)]
+pub struct Target {
+    pub name: String,
+    pub path: PathBuf,
+    pub sha256: String,
+    pub footprint: Footprint,
+    /// It is in the list of models, so the profile can be used at once
+    pub listed: bool,
+}
+impl Target {
+    fn of(s: Spec) -> Target {
+        Target { name: s.name, path: s.path, sha256: s.sha256, footprint: s.footprint, listed: true }
+    }
+}
+
+/// The model in use, an installed one by name, or a `.gguf` file.
+pub async fn target(words: &str) -> Result<Target> {
+    if words.trim().is_empty() {
+        return library::current().map(Target::of).context("Choose a model first: /models");
+    }
+    let file = Path::new(words.trim().trim_matches('"'));
+    if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf")) {
+        let path = agentcore::policy::plain(std::fs::canonicalize(file).with_context(|| format!("{} was not found", file.display()))?);
+        let info = gguf::Gguf::open(&path)?.info();
+        let sha256 = download::sha256_file(&path).await?;
+        let name = if info.name.trim().is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into() } else { info.name.clone() };
+        return Ok(Target { name, path, sha256, footprint: Footprint::of_file(&info), listed: false });
+    }
+    let hw = hardware().await?;
+    let list = library::all(&hw);
+    let m = pick(&list, words)?;
+    library::find(&m.id).map(Target::of).with_context(|| format!("{} is not downloaded yet. /models install {}", m.name, m.id))
+}
+
+/// Everything you should know before it starts, and whether it can.
+pub fn abl_facts(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, Plan)> {
+    let info = gguf::Gguf::open(&t.path)?.info();
+    if !info.studio_ok {
+        bail!("{} can't be used for this ({}, {}). A Q4_K_M, Q5_K_M or Q8_0 file of the same model usually can.", t.name, info.arch, info.format);
+    }
+    if !engine::installed() {
+        bail!("The model engine is not installed yet: agent setup");
+    }
+    if capture_tool().is_none() {
+        bail!("The tool that reads the model's layers (tools/capture.exe) is missing from this installation. The desktop app's folder has it.");
+    }
+    let spec = Spec { id: String::new(), name: t.name.clone(), path: t.path.clone(), sha256: t.sha256.clone(), footprint: t.footprint, context_max: u32::MAX };
+    let n = need(&spec, hw, 4096);
+    let time = match n.plan.placement {
+        engine::Placement::Gpu => "15 to 20 minutes were measured for a 4B model on an RTX 3050; it grows with the model",
+        engine::Placement::Experts => "4 minutes were measured for a small model with 32 experts; larger ones take much longer",
+        _ => "long: the model doesn't fit on the GPU. Expect hours rather than minutes",
+    };
+    let mut out = vec![
+        pair("model", t.name.clone(), &format!("{:.1}B, {}, {} layers", info.params_b, info.format, info.layers), look),
+        pair("needs", format!("{} and up to 300 MB for candidates", n.words()), "", look),
+        pair("takes", time, "", look),
+        pair("result", "a small add-on in your profiles folder", "the model file is never changed", look),
+    ];
+    if n.tight() {
+        out.push(Line::of(format!("  It needs {} of RAM and only {} are free: close other programs first.", gb(n.ram_mb), gb(n.ram_free_mb)), look.s(look.need)));
+    }
+    if let Some(p) = profile::for_model(&t.sha256) {
+        out.push(Line::of(format!("  There is a profile already (strength {}). The new one takes its place; the old one is kept in {}.", p.recommended, crate::view::path(&kept().display().to_string())), look.s(look.need)));
+    }
+    Ok((out, app::plan(t.footprint, hw, 0)))
+}
+
+fn kept() -> PathBuf {
+    paths::profiles().join("earlier")
+}
+
+/// Puts a copy of the present profile aside. Nothing is overwritten without one.
+pub fn keep_profile(sha256: &str) -> Result<()> {
+    let Some(p) = profile::for_model(sha256) else { return Ok(()) };
+    let dir = kept().join(format!("{}-{}", &sha256[..16], agentcore::store::now_ms() / 1000));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::copy(profile::profile_file(sha256), dir.join("profile.json"))?;
+    std::fs::copy(p.adapter_path(), dir.join(&p.adapter))?;
+    Ok(())
+}
+
+/// Where the capture tool is. Besides its own folder, the command line looks in the one of the desktop app whose data it
+/// shares.
+pub fn capture_tool() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let home = paths::home();
+    std::env::var("AGENT_CAPTURE").ok().map(PathBuf::from).into_iter().chain([exe.join("tools").join("capture.exe"), home.parent().map(|p| p.join("tools").join("capture.exe")).unwrap_or_default()]).find(|p| p.is_file())
+}
+
+/// Builds the profile. The GPU must be free.
+pub async fn abl(t: Target, plan: Plan, sink: studio::Sink) -> Result<studio::Outcome> {
+    keep_profile(&t.sha256)?;
+    // if it is cancelled, its large working files go too
+    let _tidy = Tidy(paths::home().join("studio").join(&t.sha256[..16]));
+    studio::build(&t.path, &t.sha256, plan.device, plan.placement, sink).await
+}
+
+struct Tidy(PathBuf);
+impl Drop for Tidy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Tries to break out of the sandbox: what was tried, what happened, whether it held, and whether the limit is known.
+pub async fn break_out() -> Result<Vec<(String, String, bool, bool)>> {
+    let proxy = agentcore::proxy::start().await?;
+    Ok(sandbox::self_test(proxy.port).await?.into_iter().map(|p| (p.what, p.detail, p.pass, p.known_limit)).collect())
+}
+
+/// Passes progress on, a few times a second.
+pub fn slowly(f: impl Fn(u64, Option<u64>) + Send + Sync + 'static) -> Arc<dyn Fn(u64, Option<u64>) + Send + Sync> {
+    let last = std::sync::Mutex::new(None::<std::time::Instant>);
+    Arc::new(move |done, total| {
+        let mut l = last.lock().unwrap();
+        if l.is_none_or(|t| t.elapsed().as_millis() > 150) || Some(done) == total {
+            *l = Some(std::time::Instant::now());
+            f(done, total);
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_are_found_by_a_part_of_their_name() {
+        let m = |id: &str, name: &str| LibraryModel { id: id.into(), name: name.into(), note: String::new(), license: String::new(), source: String::new(), size_mb: 1, params_b: 1.0, experts: false, installed: true, in_use: false, tested: true, yours: false, has_profile: false, placement: None, speed: 0.0, fits_disk: true, recommended: false };
+        let list = [m("qwen3-4b", "Qwen3 4B"), m("qwen3-8b", "Qwen3 8B"), m("gpt-oss-20b", "gpt-oss 20B")];
+        assert_eq!(pick(&list, "oss").unwrap().id, "gpt-oss-20b");
+        assert_eq!(pick(&list, "Qwen 8b").unwrap().id, "qwen3-8b");
+        assert_eq!(pick(&list, "qwen3-4b").unwrap().id, "qwen3-4b");
+        assert!(pick(&list, "qwen").is_err() && pick(&list, "llama").is_err());
+    }
+}

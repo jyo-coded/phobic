@@ -224,7 +224,8 @@ pub async fn build(model: &Path, sha256: &str, device: Option<String>, placement
             .arg(if placement == Placement::Experts { "1" } else { "0" })
             .env("PATH", path_var)
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped());
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true); // cancelled: the GPU is free at once
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000);
         let out = cmd.output().await.context("could not run the capture tool")?;
