@@ -579,7 +579,7 @@ fn added_models_say_what_they_are() {
     let (_, t) = run(&["status"]);
     assert!(t.contains("Tiny One Abliterated") && t.contains("removed") && t.contains("only the original model has them"), "{t}");
     // what can't be used is refused before anything starts
-    for (args, why) in [(&["abl", "import", "nothere.gguf"][..], "was not found"), (&["abl", "remove"][..], "has no abliteration file"), (&["abl", "find"][..], "doesn't say what it is called"), (&["abl", "import"][..], "maker/Repo")] {
+    for (args, why) in [(&["abl", "import", "nothere.gguf"][..], "Give a .gguf file"), (&["abl", "import", "files/nothere.gguf"][..], "Give a .gguf file"), (&["abl", "import", ".\\files\\nothere.gguf"][..], "Give a .gguf file"), (&["abl", "remove"][..], "has no abliteration file"), (&["abl", "find"][..], "doesn't say what it is called"), (&["abl", "import"][..], "maker/Repo")] {
         let (ok, t) = run(args);
         assert!(!ok && t.contains(why), "{args:?}: {t}");
     }

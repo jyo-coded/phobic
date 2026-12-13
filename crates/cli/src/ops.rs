@@ -216,7 +216,10 @@ pub async fn ready_made(what: &str, dir: &Path) -> Result<Vec<From>> {
     if path.is_file() {
         return Ok(vec![From::File(agentcore::policy::plain(std::fs::canonicalize(path)?))]);
     }
-    let repo = what.starts_with("https://huggingface.co/") || what.split('/').count() >= 2 && !what.contains(['\\', ':']) && !what.starts_with(['.', '/']);
+    // a path that doesn't exist must not be looked up on the internet: maker/Repo has two parts, a file in it three or more
+    let parts: Vec<&str> = what.split('/').collect();
+    let path_like = what.contains(['\\', ':']) || what.starts_with(['.', '/', '~']) || parts.len() < 2 || parts.len() == 2 && what.to_lowercase().ends_with(".gguf") || dir.join(parts[0]).is_dir();
+    let repo = what.starts_with("https://huggingface.co/") || !path_like;
     if !repo {
         bail!("{what} was not found. Give a .gguf file, or a repository on Hugging Face such as maker/Repo.");
     }

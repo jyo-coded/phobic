@@ -15,6 +15,7 @@
 //!    downloaded file. (A badly chosen direction does get through. That is what the test is for.)
 //! 4. **Test.** Refusals and everyday answers with and without it, on this computer.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -54,6 +55,8 @@ const STRENGTHS: [f32; 3] = [1.0, 1.25, 1.5];
 pub struct Match {
     /// Share of the change that this model's weights explain, 0 to 1
     pub share: f64,
+    /// How much the model writes along the file's directions, compared with any other direction. Near 0: nothing is left there
+    pub writes: f64,
     pub layers: usize,
     pub rank: usize,
 }
@@ -77,9 +80,12 @@ fn pairs<'a>(file: &'a Gguf, model: &'a Gguf, name: &str) -> Result<Vec<Pair<'a>
     if file.arch() != model.arch() {
         bail!("This file was made for another kind of model ({}), and {name} is of the kind {}.", file.arch(), model.arch());
     }
-    let mut out = Vec::new();
-    for a in file.tensors.iter().filter(|t| t.name.ends_with(".lora_a")) {
-        let part = a.name.trim_end_matches(".lora_a");
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
+    for a in &file.tensors {
+        let Some(part) = a.name.strip_suffix(".lora_a") else { continue };
+        if !seen.insert(part) {
+            bail!("The file is damaged: {part} is in it twice.");
+        }
         if !gguf::WRITERS.iter().any(|w| part.ends_with(w)) {
             bail!("This is not an abliteration file: it also changes {part}, which has nothing to do with refusing.");
         }
@@ -150,10 +156,10 @@ pub fn adapt(file: &Gguf, model: &Gguf, name: &str, to: &Path, tick: &(dyn Fn(u3
     if t.size <= 0.0 {
         bail!("This file changes nothing: all its numbers are zero.");
     }
-    if t.writes < t.usual * GONE {
+    let m = Match { share: t.explained / t.size, writes: t.writes / t.usual.max(f64::MIN_POSITIVE), layers: pairs.len(), rank: pairs.iter().map(|p| p.rank).max().unwrap_or(0) };
+    if m.writes < GONE {
         bail!("There is nothing left in {name} for this file to take out: it was abliterated before.");
     }
-    let m = Match { share: t.explained / t.size, layers: pairs.len(), rank: pairs.iter().map(|p| p.rank).max().unwrap_or(0) };
     if m.share < MATCH {
         bail!("This file was not made from {name}: the model's weights explain only {:.0}% of what it changes, and for the right model it is more than 90%. It belongs to another model or version, or it is something else than an abliteration.", m.share * 100.0);
     }
@@ -461,10 +467,11 @@ fn ready(f: &serde_json::Value, repo: &str, license: &str, downloads: u32) -> Op
 
 /// Downloads a ready-made file, checked against the fingerprint Hugging Face publishes. It stays only until it is taken in.
 pub async fn fetch(r: &Ready, progress: download::Progress<'_>) -> Result<Fetched> {
-    if r.sha256.len() != 64 || !library::is_repo(&r.repo) || r.path.contains("..") || !r.path.to_lowercase().ends_with(".gguf") {
+    if r.sha256.len() != 64 || !r.sha256.chars().all(|c| c.is_ascii_hexdigit()) || !library::is_repo(&r.repo) || r.path.contains("..") || !r.path.to_lowercase().ends_with(".gguf") {
         bail!("this file can't be downloaded");
     }
     let dir = crate::paths::home().join("studio").join("download");
+    let _ = std::fs::remove_dir_all(&dir); // what a download that was cut off left behind
     std::fs::create_dir_all(&dir)?;
     let got = Fetched(dir.join(format!("{}.gguf", &r.sha256[..16])));
     download::fetch(&format!("https://huggingface.co/{}/resolve/main/{}", r.repo, r.path), &got.0, &r.sha256, progress).await?;
@@ -700,6 +707,9 @@ mod tests {
         let mut d = Dice(3);
         let trained = lab.write("t.gguf", "qwen3", "adapter", &[(format!("{A}.lora_a"), vec![COLS as u64, 2], d.many(COLS * 2)), (format!("{A}.lora_b"), vec![2, ROWS as u64], d.many(ROWS * 2))]);
         assert!(say(&trained).contains("was not made from Mine"));
+        let one = |s: &str, dims: Vec<u64>, n: usize| (format!("{A}.{s}"), dims, vec![0.5f32; n]);
+        let twice = lab.write("2.gguf", "qwen3", "adapter", &[one("lora_a", vec![COLS as u64, 1], COLS), one("lora_b", vec![1, ROWS as u64], ROWS), one("lora_a", vec![COLS as u64, 1], COLS), one("lora_b", vec![1, ROWS as u64], ROWS)]);
+        assert!(say(&twice).contains("in it twice"));
         let half = lab.write("h.gguf", "qwen3", "adapter", &[(format!("{A}.lora_a"), vec![COLS as u64, 1], d.many(COLS))]);
         assert!(say(&half).contains("only one half"));
         let wide = lab.write("w.gguf", "qwen3", "adapter", &[(format!("{A}.lora_a"), vec![COLS as u64 * 2, 1], d.many(COLS * 2)), (format!("{A}.lora_b"), vec![1, ROWS as u64], d.many(ROWS))]);
