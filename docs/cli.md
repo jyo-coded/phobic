@@ -189,7 +189,7 @@ Some models on Hugging Face have their refusals taken out already ("abliterated"
 
 The app knows them by what their names, tags and files say. A renamed one can slip through until it is tested: if it refuses 20% or less of the questions, it is marked **hardly refuses**. That says nothing about the reason. Some small models never learned to refuse.
 
-The limits of the guard's rules are those of the desktop app; they are listed in the [README](../README.md#known-limits), also the one for *Plan only* and *Ask first*.
+The limits of the guard's rules are those of the desktop app; they are listed in the [README](../README.md#known-limits).
 
 ## The eye
 

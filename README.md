@@ -74,12 +74,12 @@ It never looks busy when the agent isn't, it takes no focus, and it is not a saf
 
 - **Small models make mistakes.** On a 4 GB GPU the agent runs a 4B model. It fixes small, testable problems reliably. It can misread a request with several conditions, and tests don't catch what nobody tests.
 - **Sandbox, Windows:** name lookups and pings are answered by Windows itself for every account, so a little data could leave that way; the guard asks before commands that do either. Commands can read (not change) other projects you opened in the app.
-- **Harmless-looking commands:** the rules let commands such as `echo`, `type`, `new-item` and `git commit` through without a look at what they write or read, also in *Plan only* and *Ask first*. So `echo text > file` can change a file there. Outside your project the enforced sandbox stops it; without the sandbox nothing does.
+- **Reading with commands:** in every mode, commands such as `type` and `cat` may read files outside your project without a question, except for places that usually hold secrets. The file tools ask first. The enforced sandbox limits what a command can see.
 - **Encrypted traffic** is seen by site, not by content.
 - **macOS** has not been tested and has no enforced sandbox yet. The desktop app has only been built for Windows. On Linux (Ubuntu 24.04 in WSL) the command line was tested: all tests, the sandbox with extra escape attempts, and a real task on the processor alone.
 - **Studio on Linux and macOS:** its capture tool is only built for Windows so far.
 - **Refusals are counted by typical phrases,** not judged by another model. A small model that changes the subject politely counts as one that answers.
-- **Models that think before they answer** are tested with and without thinking, but no such model that really refuses has been through the Studio yet.
+- **Models that think before they answer** are tested with and without thinking. One that really refuses has been through the Studio and an import so far (Qwen3.5 0.8B).
 - **Ready-made abliteration files** can only be used in GGUF form. Many are published for PyTorch (`.safetensors`) instead.
 - **Selecting while an answer is written** keeps your selection, with one exception: if it ends inside a passage whose formatting isn't complete yet (say, an open `**`), it can get shorter when that passage is finished.
 

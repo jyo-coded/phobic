@@ -438,3 +438,17 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **With it:** the check for endless repetition now also notices long pieces (from 61 to 1,500 characters, six times and at least 4,000 characters) and repetition while thinking; a call that was cut off is named as such to the model; a model that stops without a word is asked once for an answer; messages of the engine are one line.
 - **Considered:** asking every template for its source text and guessing (there are too many ways to write the same rule); changing the saved conversation (it would have to be changed back for the next model).
 - **Open:** models without tools could be given them as text. Other engines than llama.cpp can't be asked, so nothing but broken calls is changed for them.
+
+## D-036 · A command runs unasked only if all of it is understood and only reads
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Why:** The rules looked at the first word of a command. `echo`, `type`, `new-item` and `git commit` counted as harmless, whatever followed. Of 61 commands made to change something, 59 got through in *Plan only* and *Ask first*, and 54 of them really changed files when run: by `>`, through a pipe (`ls | Remove-Item`), in `$(…)` and script blocks, with Git, or as a program in the project that is called `ls`.
+- **Decision:**
+  - `effects.rs` reads the line as PowerShell or sh does. Only if every part is known and only reads does it run unasked. Anything else is a change: refused in *Plan only*, asked about in *Ask first*.
+  - Where a command writes is judged like the path of a file tool, also after `cd`: Git's own files, the app's folder and system places are refused in every mode. Outside the project it asks, unless the sandbox stops it anyway.
+  - "Allow all edits in this session" covers commands that only write inside the project, and nothing more.
+- **How it is tested:** `tests/unasked.rs` doesn't trust our reading. Everything the guard lets through is really run in a folder of its own, which is compared before and after. 37 everyday commands have to stay free of questions.
+- **The price:** in *Plan only* and *Ask first* some harmless but unusual commands are held, and `git add`, `git commit` and `mkdir` as well. Without the sandbox, also *Work freely* asks when it can't tell what a command does.
+- **Considered:** a rule for `>` alone (it leaves pipes, `$(…)`, Git and programs with a harmless name open); comparing the project after each command and undoing changes (too late for *Plan only*).
+- **Open:** what such commands read outside the project is not asked about.

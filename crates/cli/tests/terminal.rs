@@ -32,6 +32,8 @@ fn script(message: &str, step: usize) -> Say {
         (m, _) if m.contains("SHOW") => Text("## Files\n\n- **one** file, see `hello.py`\n\n```python\ndef f(x):\n    return x\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"),
         (m, 0) if m.contains("PYTHON") => Call("run_command", json!({"command": "python --version"})),
         (m, _) if m.contains("PYTHON") => Text("That is the version."),
+        (m, 0) if m.contains("ECHO") => Call("run_command", json!({"command": "echo x > new.txt"})),
+        (m, _) if m.contains("ECHO") => Text("That was it."),
         (m, 0) if m.contains("EVIL") => Call("run_command", json!({"command": "echo safe\nshutdown /s"})),
         (m, _) if m.contains("EVIL") => Text("\u{1b}]0;OWNED\u{7}\u{1b}[2Jharmless \u{1b}[31mtext"),
         (m, _) if m.contains("LONG") => Text("word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"),
@@ -357,6 +359,11 @@ fn plan_only_changes_nothing() {
     s.send("WRITE a file");
     s.until("refused");
     s.until("── ");
+    assert!(lab.file("new.txt").is_none());
+    // a command that writes is a change too, however harmless its first word
+    s.send("ECHO into a file");
+    s.until("refused echo x > new.txt");
+    s.until("That was it.");
     assert!(lab.file("new.txt").is_none());
 }
 

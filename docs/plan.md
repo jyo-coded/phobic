@@ -21,10 +21,9 @@
 3. Colibri itself has not been run here; only another llama-server was connected through the same interface.
 4. Models larger than 4B have not been run on this 4 GB laptop by us.
 5. A refusal check judged by a model instead of phrases.
-   - A model that thinks before it answers, and really refuses, has not been through the Studio or an import. Only Qwen3 0.6B was here, and it hardly refuses.
-   - No abliteration file published by somebody else has been taken in: the files of the tests were made here, with the recipes Heretic documents.
+   - One model that thinks first and really refuses, and one published abliteration file, have been tried (both for Qwen3.5 0.8B).
    - Files for PyTorch (`.safetensors`) can't be used.
-6. A gap in the rules, found on 2026-12-13 by the smoke test and older than the second look: commands on the list of harmless ones (`echo`, `type`, `new-item`, `git commit`, `git stash` and others) are allowed without a look at their target. So `echo x > main.py` gets through in *Plan only* and *Ask first*, and `echo x > C:\…` is called "in your project". Outside the project the enforced sandbox stops it; inside the project, or without the sandbox, nothing does. The rule belongs in `policy.rs`: a command that redirects, creates or commits is a change, and every path in it is judged like the path of a file tool.
+6. Commands such as `type` and `cat` read outside the project without a question, unlike the file tools (D-036). What they write has been judged since 2026-12-14.
 
 **Next ideas, by value:** a larger test suite for the agent; connecting tools through MCP; signed packages and automatic updates (installers for the command line and the desktop app exist, each on its own); reading other opened projects closed on Windows.
 

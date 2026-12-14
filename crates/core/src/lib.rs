@@ -16,6 +16,7 @@ pub mod catalog;
 pub mod changes;
 pub mod checks;
 pub mod download;
+pub mod effects;
 pub mod engine;
 pub mod exec;
 pub mod gguf;

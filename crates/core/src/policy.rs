@@ -14,6 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::effects::{self, Effects};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "core.ts")]
 #[serde(rename_all = "lowercase")]
@@ -251,6 +253,18 @@ fn program(cmd: &str) -> String {
     if Regex::new(r"&&|\|\||;|\n|\||`|\$\(").unwrap().is_match(cmd) { format!("{name}+") } else { name }
 }
 
+/// How much a rule says that allows a command: nothing in particular, a change like any other, or more than that.
+fn rank(dec: &Decision) -> u8 {
+    match dec.rule.as_str() {
+        "safe-command" => 0,
+        "command-write" => 1,
+        _ => 2,
+    }
+}
+fn stricter(a: Decision, b: Decision) -> Decision {
+    if (b.verdict, rank(&b)) > (a.verdict, rank(&a)) { b } else { a }
+}
+
 /// Commands that remove more than a single named file: those ask even in the sandbox, because the project is yours.
 fn deletes(first: &str, words: &[String]) -> Option<String> {
     let rest = &words[1.min(words.len())..];
@@ -317,6 +331,8 @@ impl Policy {
         let mut dec = self.rules(action);
         let acts = match action {
             Action::Write { .. } => Some("edits".to_string()),
+            // the same as a change made with a file tool, and covered by the same "don't ask again"
+            Action::Command(_) if dec.rule == "command-write" => Some("edits".to_string()),
             Action::Command(c) if dec.rule != "safe-command" => Some(format!("command:{}", program(c))),
             _ => None,
         };
@@ -324,7 +340,7 @@ impl Policy {
             match self.permission {
                 Permission::Plan => return d(Verdict::Deny, "plan-mode", "Plan only: nothing is changed or run in this mode."),
                 Permission::Ask if dec.verdict == Verdict::Allow => {
-                    let why = if matches!(action, Action::Write { .. }) { "You asked to see every change first." } else { "You asked to confirm every command." };
+                    let why = if scope == "edits" { "You asked to see every change first." } else { "You asked to confirm every command." };
                     dec = Decision { scope: Some(scope.clone()), ..d(Verdict::Ask, "ask-first", why) };
                 }
                 _ => {}
@@ -403,17 +419,45 @@ impl Policy {
 
     fn command(&self, cmd: &str) -> Decision {
         // Judge each part of a compound command; the strictest part decides.
+        let seen = effects::of(cmd);
         let parts: Vec<&str> = Regex::new(r"&&|\|\||;|\n").unwrap().split(cmd).map(str::trim).filter(|s| !s.is_empty()).collect();
         let whole = self.command_whole(cmd);
         if whole.verdict == Verdict::Deny {
             return whole;
         }
+        if seen.only_reads() {
+            return d(Verdict::Allow, "safe-command", "Only looks at files.");
+        }
         let mut worst = whole;
-        for part in parts {
-            let dec = self.command_part(part);
-            if dec.verdict > worst.verdict || (dec.verdict == worst.verdict && worst.rule == "safe-command") {
-                worst = dec;
+        for part in parts.into_iter().chain(seen.others.iter().map(String::as_str)) {
+            worst = stricter(worst, self.command_part(part));
+        }
+        self.effects(worst, &seen)
+    }
+
+    /// What the first words don't show: where it writes, what it does to Git, and whether it was understood at all.
+    fn effects(&self, mut worst: Decision, seen: &Effects) -> Decision {
+        // the sandbox keeps it inside the project, so only what must not change there either is left to decide
+        let held = |dec: Decision| if self.contained && dec.verdict == Verdict::Ask { d(Verdict::Allow, "contained", "Runs in the sandbox: only your project can change.") } else { dec };
+        for w in &seen.writes {
+            let mut places = vec![self.workspace.clone()];
+            for to in w.after.iter().take(6) {
+                places.extend(places.clone().into_iter().map(|p| p.join(to)));
             }
+            for place in places {
+                let dec = self.write(&place.join(&w.path), "");
+                worst = stricter(worst, if dec.verdict == Verdict::Allow { d(Verdict::Allow, "command-write", "Changes files in your project.") } else { held(dec) });
+            }
+        }
+        if rank(&worst) < 2 && (seen.unclear || seen.writes.iter().any(|w| w.after.len() > 6)) {
+            worst = held(d(Verdict::Ask, "unclear-command", "It can't be told from its text what this command changes."));
+        }
+        if seen.git {
+            worst = stricter(worst, d(Verdict::Allow, "git-change", "Changes what Git keeps of your project."));
+        }
+        // it got here because it does something, whatever the list of harmless words says
+        if worst.rule == "safe-command" {
+            worst = d(Verdict::Allow, "command", "Does more than look at files.");
         }
         worst
     }
@@ -681,6 +725,34 @@ mod tests {
         assert_eq!(cmd(&ask, "rm -rf src"), Verdict::Ask, "deleting folders is never covered by a grant");
         let hold = Policy { hold_connections: true, ..policy(false) };
         assert_eq!(v(&hold, Action::Connect { host: "registry.npmjs.org".into(), port: 443 }), Verdict::Ask);
+    }
+
+    /// A command that writes is judged by where it writes, like a file tool, and by everything it is made of.
+    #[test]
+    fn harmless_words_hide_nothing() {
+        let here = std::env::temp_dir();
+        for contained in [false, true] {
+            let p = |permission, unrestricted| Policy { workspace: here.clone(), contained, permission, ..policy(unrestricted) };
+            let auto = p(Permission::Auto, false);
+            for c in ["echo x > a.txt", "mkdir -p a/b", "git commit -m 'a b'", "cargo test 2>&1 | tail -5", "cargo test > log.txt", "ls | sort"] {
+                assert_eq!(cmd(&auto, c), Verdict::Allow, "{c}");
+            }
+            for c in ["echo x > .git/hooks/pre-commit", "cd .git; echo x > config", "mkdir .git/hooks/x", "cargo test > .git/config"] {
+                assert_eq!(cmd(&auto, c), Verdict::Deny, "{c}");
+            }
+            // the sandbox stops these by itself; without it you are asked
+            let outside = if contained { Verdict::Allow } else { Verdict::Ask };
+            for c in ["echo x > ../a.txt", "cd ..; echo x > a.txt", "cd nowhere; echo x > ../a.txt", "echo $(frobnicate)", "echo x > $somewhere", "ls | frobnicate"] {
+                assert_eq!(cmd(&auto, c), outside, "{c}");
+            }
+            assert_eq!(cmd(&p(Permission::Auto, true), "echo x | python"), outside, "running code asks first when refusals are off");
+
+            let mut ask = p(Permission::Ask, false);
+            assert_eq!(ask.check(&Action::Command("echo x > a.txt".into())).scope.as_deref(), Some("edits"));
+            assert_eq!(ask.check(&Action::Command("echo x > a.txt; cargo test".into())).scope.as_deref(), Some("command:echo+"));
+            ask.grants.insert("edits".into());
+            assert_eq!((cmd(&ask, "echo x > a.txt"), cmd(&ask, "git commit -m x"), cmd(&ask, "echo x > a.txt; cargo test"), cmd(&ask, "echo x > ../a.txt")), (Verdict::Allow, Verdict::Ask, Verdict::Ask, Verdict::Ask), "a yes to edits covers changes in the project and nothing else");
+        }
     }
 
     #[test]
