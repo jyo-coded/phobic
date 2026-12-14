@@ -425,3 +425,16 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
   - **"Removed" is only said if the author says it.** A test can't tell why a model doesn't refuse: the original Qwen3 0.6B declined 2 to 3 of our 48 questions. By a test alone the label is *Hardly refuses*, and *Refusals partly removed* if an altered model still declines more than 20%.
   - The measured share is kept with the model. The models of our own list are known by their fingerprint and never marked.
 - **Found on the way:** The Studio judged the first 48 tokens of an answer. A model that thinks first hasn't answered by then, and always begins with the same tag, so it seemed to refuse nothing and to drift nowhere. It is now told to answer at once where its template allows that, and the result is checked once more with thinking. Gemma 3 1B needs more than 48 tokens to get to its refusal (28 of 48 found, 36 with 200 tokens): the numbers that count use 80 now.
+
+## D-035 · Conversations are put into a form the model's template accepts, right before they are sent
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Why:** The first real session with Qwen3.5 0.8B ended for good. The model repeated whole functions inside a tool call until it was cut off; the call stayed in the conversation, and from then on the engine refused every request ("Failed to parse tool call arguments"). 73 of the 81 templates we tried do that. Others refuse what the agent sends in ordinary use: after "stop" and a new message there are two messages of yours in a row, which Mistral's templates don't accept. A conversation that breaks such a rule once breaks it in every later request.
+- **Decision:**
+  - The engine is asked once, when it has started, what the template minds (`manners.rs`; five small questions without generating anything). Every conversation then passes one place that changes only what this template needs. Models without such rules get what they always got.
+  - What is saved stays as it was. Sessions that were dead can be continued, and another model can go on with a session that contains tool calls.
+  - A model whose template never mentions tools says so in the session: it can only talk, also if it claims otherwise.
+- **With it:** the check for endless repetition now also notices long pieces (from 61 to 1,500 characters, six times and at least 4,000 characters) and repetition while thinking; a call that was cut off is named as such to the model; a model that stops without a word is asked once for an answer; messages of the engine are one line.
+- **Considered:** asking every template for its source text and guessing (there are too many ways to write the same rule); changing the saved conversation (it would have to be changed back for the next model).
+- **Open:** models without tools could be given them as text. Other engines than llama.cpp can't be asked, so nothing but broken calls is changed for them.

@@ -115,8 +115,13 @@ async fn go(mut args: Vec<String>, out: Out) -> Result<i32> {
         "-h" | "--help" => out.print(&report::help(false, &out.look)),
         "-V" | "--version" | "version" => println!("{} {}", brand::COMMAND, env!("CARGO_PKG_VERSION")),
         "setup" => shell::setup(out).await?,
-        "run" | "-p" => {
+        "run" if args.get(1).is_some_and(|a| a == "--help" || a == "-h") => out.print(&report::help(false, &out.look)),
+        "run" => {
             args.remove(0);
+            return run_once(args, out).await;
+        }
+        w if w.starts_with('-') && args.iter().any(|a| a == "-p") => {
+            flag(&mut args, "-p");
             return run_once(args, out).await;
         }
         // a sentence is a message, not a command
@@ -126,7 +131,11 @@ async fn go(mut args: Vec<String>, out: Out) -> Result<i32> {
                 bail!("There is no command `{w}`.{near} To send it as a message: {} \"{}\"", brand::COMMAND, args.join(" "));
             };
             args.remove(0);
-            shell::command(c.name, &args, out).await?;
+            if args.first().is_some_and(|a| a == "--help" || a == "-h") {
+                out.print(&report::help_for(c, &out.look));
+            } else {
+                shell::command(c.name, &args, out).await?;
+            }
         }
         _ => return interactive(args, out).await,
     }

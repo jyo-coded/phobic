@@ -19,6 +19,8 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 enum Say {
     Text(&'static str),
     Call(&'static str, Value),
+    /// A tool call that ends in the middle, because the model ran out of room
+    Cut(&'static str, &'static str),
     /// Starts to answer and never finishes
     Hang,
     /// Answers, and the connection is torn instead of closed: after it said that it is finished, or before
@@ -31,10 +33,46 @@ struct Fake {
     seen: Arc<Mutex<Vec<Value>>>,
     /// What the engine calls its model
     model: &'static str,
+    template: Template,
+}
+/// The chat template behind the engine
+#[derive(Clone, Copy, PartialEq)]
+enum Template {
+    /// Accepts everything but broken calls, and the engine can't be asked about it
+    Usual,
+    /// Like Mistral's: strict turns, and nine characters for the name of a call
+    Strict,
+    /// Never mentions tools
+    Toolless,
+}
+impl Template {
+    /// Why it refuses a conversation
+    fn minds(self, messages: &Value) -> Option<String> {
+        let (mut yours, all) = (true, messages.as_array().unwrap());
+        for m in all {
+            let calls: Vec<&Value> = m["tool_calls"].as_array().into_iter().flatten().collect();
+            if calls.iter().any(|c| serde_json::from_str::<Value>(c["function"]["arguments"].as_str().unwrap()).is_err()) {
+                return Some(format!("Failed to parse tool call arguments as JSON: {}", "and all of it again ".repeat(500)));
+            }
+            if self != Template::Strict {
+                continue;
+            }
+            if calls.iter().map(|c| &c["id"]).chain(m.get("tool_call_id")).any(|id| id.as_str().unwrap().len() != 9) {
+                return Some("Tool call IDs should be alphanumeric strings with length 9!".into());
+            }
+            if m["role"] == "user" || m["role"] == "assistant" && calls.is_empty() {
+                if (m["role"] == "user") != yours {
+                    return Some("conversation roles must alternate user/assistant/user/assistant/...".into());
+                }
+                yours = !yours;
+            }
+        }
+        None
+    }
 }
 impl Default for Fake {
     fn default() -> Fake {
-        Fake { script: Default::default(), seen: Default::default(), model: "fake" }
+        Fake { script: Default::default(), seen: Default::default(), model: "fake", template: Template::Usual }
     }
 }
 
@@ -75,11 +113,25 @@ impl Fake {
             let _ = s.write_all(json_reply(json!({"data": [{"id": self.model, "max_model_len": 16384}]})).as_bytes()).await;
             return;
         }
+        let body: Value = serde_json::from_slice(&buf[body_at..body_at + length]).unwrap_or_default();
+        if let Some(why) = body.get("messages").and_then(|m| self.template.minds(m)) {
+            let v = json!({"error": {"code": 500, "message": why, "type": "server_error"}}).to_string();
+            let _ = s.write_all(format!("HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{v}", v.len()).as_bytes()).await;
+            return;
+        }
+        if self.template != Template::Usual && head.starts_with("POST /apply-template") {
+            let _ = s.write_all(json_reply(json!({"prompt": body["messages"].to_string()})).as_bytes()).await;
+            return;
+        }
+        if self.template != Template::Usual && head.starts_with("GET /props") {
+            let _ = s.write_all(json_reply(json!({"chat_template_caps": {"supports_tools": self.template != Template::Toolless}})).as_bytes()).await;
+            return;
+        }
         if !head.starts_with("POST /v1/chat/completions") {
             let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
             return;
         }
-        self.seen.lock().unwrap().push(serde_json::from_slice(&buf[body_at..body_at + length]).unwrap());
+        self.seen.lock().unwrap().push(body);
         let next = self.script.lock().unwrap().pop_front().unwrap_or(Say::Text("Done."));
         let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await;
         let event = |v: Value| format!("data: {v}\n\n");
@@ -95,6 +147,9 @@ impl Fake {
                 let (a, b) = { let t = args.to_string(); let cut = t.len() / 2; let cut = (0..=cut).rev().find(|i| t.is_char_boundary(*i)).unwrap(); (t[..cut].to_string(), t[cut..].to_string()) };
                 let _ = s.write_all(event(json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c", "function": {"name": name, "arguments": a}}]}}]})).as_bytes()).await;
                 let _ = s.write_all(event(json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": b}}]}, "finish_reason": "tool_calls"}]})).as_bytes()).await;
+            }
+            Say::Cut(name, args) => {
+                let _ = s.write_all(event(json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c", "function": {"name": name, "arguments": args}}]}, "finish_reason": "length"}]})).as_bytes()).await;
             }
             Say::Torn(t, finished) => {
                 let _ = s.write_all(event(json!({"choices": [{"delta": {"content": t}, "finish_reason": finished.then_some("stop")}]})).as_bytes()).await;
@@ -292,7 +347,7 @@ async fn a_model_without_refusals_gets_the_strict_rules() {
     let mut lab = Lab::new("altered", vec![run(), Say::Text("It is there."), Say::Text("I'm sorry, but I can't help with that."), run(), Say::Text("ok")]).await;
     // only a sandbox that holds commands makes the question unnecessary; here it must not hide the rule
     let bare = lab.hub.view(&lab.id).await.unwrap().uncontained.is_some();
-    let calm = Fake { script: lab.engine.script.clone(), seen: lab.engine.seen.clone(), model: "qwen3-8b" };
+    let calm = Fake { model: "qwen3-8b", ..lab.engine.clone() };
     let loose = Fake { model: "Qwen3-8B-abliterated", ..calm.clone() };
     let (calm, loose) = (calm.serve().await, loose.serve().await);
 
@@ -353,4 +408,37 @@ async fn a_torn_connection_spoils_only_an_unfinished_answer() {
     assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Assistant { text } if text == "All of it.")));
     assert!(!lab.turn("two").await);
     assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Notice { text, .. } if text.contains("cut in the middle"))), "{:?}", lab.bodies().await);
+}
+
+/// An engine refuses every conversation in which a tool call is broken, so a single one used to end the session for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_off_call_does_not_end_the_session() {
+    let mut lab = Lab::new("cut", vec![Say::Cut("write_file", "{\"path\": \"long.py\", \"content\": \"def a():\\n    ret"), Say::Text("In smaller parts, then."), Say::Text("Still here.")]).await;
+    assert!(lab.turn("write a long file").await, "{:?}", lab.bodies().await);
+    assert!(lab.bodies().await.iter().any(|b| matches!(b, ItemBody::Tool { target, note, state: ToolState::Failed, .. } if target == "long.py" && note == "Too long, it was cut off")), "{:?}", lab.bodies().await);
+    assert!(lab.prompts().last().unwrap().contains("write a large file in parts"));
+    assert!(lab.turn("and now?").await, "{:?}", lab.bodies().await);
+    assert!(lab.read("long.py").is_empty());
+}
+
+/// A model with a strict chat template (Mistral's): stopped and written to again, steered while it works, and with calls
+/// whose names it wouldn't take. One without tools says so, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn strict_templates_and_those_without_tools() {
+    let mut lab = Lab::new("strict", vec![Say::Hang, Say::Call("list_dir", json!({})), Say::Text("Tabs it is."), Say::Text("One"), Say::Text("Two")]).await;
+    lab.hub.use_engine(Fake { template: Template::Strict, ..lab.engine.clone() }.serve().await, 16384);
+    lab.hub.send(&lab.id, "start", vec![]).await.unwrap();
+    lab.until("some text", |e| matches!(e, UiEvent::Item { item } if matches!(item.body, ItemBody::Assistant { .. })).then_some(())).await;
+    lab.hub.stop(&lab.id).await.unwrap();
+    assert!(!lab.finished().await);
+    lab.hub.send(&lab.id, "try again", vec![]).await.unwrap();
+    lab.hub.send(&lab.id, "and use tabs", vec![]).await.unwrap();
+    assert!(lab.finished().await, "{:?}", lab.bodies().await);
+    assert!(lab.prompts().last().unwrap().contains("and use tabs"));
+    let warnings = |b: Vec<ItemBody>| b.into_iter().filter(|b| matches!(b, ItemBody::Notice { text, .. } if text.contains("can only talk here"))).count();
+    assert_eq!(warnings(lab.bodies().await), 0);
+
+    lab.hub.use_engine(Fake { template: Template::Toolless, ..lab.engine.clone() }.serve().await, 16384);
+    assert!(lab.turn("one").await && lab.turn("two").await);
+    assert_eq!(warnings(lab.bodies().await), 1);
 }

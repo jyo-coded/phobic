@@ -208,7 +208,8 @@ pub struct Info {
     /// Conversation memory per token with 8-bit keys and values, KB. An upper bound: models with sliding-window or
     /// linear attention need less.
     pub kv_kb: u32,
-    /// Most common weight format, e.g. "Q4_K"
+    /// Most common weight format of the layers, e.g. "Q4_K". The word table is left out: files often keep it more precise,
+    /// and in a small model it outweighs everything else.
     pub format: String,
     pub has_chat_template: bool,
     /// The Studio can read every weight it needs
@@ -238,7 +239,7 @@ impl Gguf {
         let (experts, used) = (n("expert_count"), n("expert_used_count"));
         let active = total - expert_weights + if experts > 0 { expert_weights * used / experts } else { 0 };
         let mut kinds: HashMap<u32, u64> = HashMap::new();
-        for t in self.tensors.iter().filter(|t| t.dims.len() > 1) {
+        for t in self.tensors.iter().filter(|t| t.dims.len() > 1 && t.name.starts_with("blk.")) {
             *kinds.entry(t.kind).or_default() += t.elements();
         }
         // 8-bit keys and values: 34 bytes per 32 numbers
@@ -635,6 +636,14 @@ mod tests {
         blk.extend([0xF0u8; 128]);
         let y = dequantize(23, &blk, 256).unwrap();
         assert_eq!((y[0], y[16], y[255]), (-127.0, 113.0, 113.0));
+    }
+
+    /// Qwen3.5 0.8B Q4_K_M: the word table alone is a third of the model, and more precise than the rest.
+    #[test]
+    fn the_word_table_does_not_name_the_format() {
+        let t = |name: &str, rows, kind| TensorInfo { name: name.into(), dims: vec![1024, rows], kind, offset: 0 };
+        let tensors = vec![t("token_embd.weight", 248_320, 14), t("blk.0.ffn_up.weight", 3584, 12), t("blk.0.ffn_gate.weight", 3584, 12), t("blk.0.ffn_down.weight", 3584, 14)];
+        assert_eq!(Gguf { path: Default::default(), meta: HashMap::new(), tensors }.info().format, "Q4_K");
     }
 
     #[test]

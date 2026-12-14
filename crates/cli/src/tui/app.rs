@@ -78,6 +78,8 @@ pub struct Job {
     /// (which step it is at, how many there are)
     pub step: (usize, usize),
     pub began: Instant,
+    /// How much was there already when the bytes began to come, and when that was: a download that goes on has a head start
+    pub from: Option<(u64, Instant)>,
     pub stop: tokio::task::AbortHandle,
 }
 

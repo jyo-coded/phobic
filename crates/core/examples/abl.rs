@@ -5,6 +5,7 @@
 //!     cargo run --release -p agentcore --example abl -- build  <model.gguf>
 //!     cargo run --release -p agentcore --example abl -- import <model.gguf> <file.gguf>
 //!     cargo run --release -p agentcore --example abl -- fit    <model.gguf> <file.gguf> [out.gguf]      (no engine)
+//!     cargo run --release -p agentcore --example abl -- manners <address>    asks a running llama-server what its template minds
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,9 @@ use agentcore::{abliteration, download};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.first().is_some_and(|w| w == "manners") {
+        return manners(&a[1]).await;
+    }
     let (what, model) = (a[0].as_str(), agentcore::policy::plain(std::fs::canonicalize(&a[1])?)); // the engine runs in another folder
     let started = Instant::now();
     let g = Gguf::open(&model)?;
@@ -66,5 +70,33 @@ async fn main() -> anyhow::Result<()> {
     }
     println!("{:.0} s in all", started.elapsed().as_secs_f64());
     studio::tidied();
+    Ok(())
+}
+
+/// What the chat template behind an address minds, and whether it takes a session in which everything went wrong.
+async fn manners(url: &str) -> anyhow::Result<()> {
+    use serde_json::json;
+    let e = agentcore::engine::Engine::connect(url, "", 0).await?;
+    let call = |id: &str, args: &str| json!({"id": id, "type": "function", "function": {"name": "edit_file", "arguments": args}});
+    let session = [
+        json!({"role": "system", "content": "s"}),
+        json!({"role": "user", "content": "stopped before it answered"}),
+        json!({"role": "user", "content": "do it"}),
+        json!({"role": "assistant", "content": "", "tool_calls": [call("call_1_0", "{\"path\": \"a")]}),
+        json!({"role": "tool", "tool_call_id": "call_1_0", "content": "cut off"}),
+        json!({"role": "assistant", "content": "both", "tool_calls": [call("x", "{\"path\": \"a\"}"), call("y", "{\"path\": \"b\"}")]}),
+        json!({"role": "tool", "tool_call_id": "x", "content": "FIRST"}),
+        json!({"role": "tool", "tool_call_id": "y", "content": "SECOND"}),
+        json!({"role": "user", "content": "STEERED"}),
+        json!({"role": "assistant", "content": ""}),
+        json!({"role": "user", "content": "LAST"}),
+    ];
+    let tools = json!({"tools": agentcore::tools::definitions()});
+    let judge = |r: anyhow::Result<String>| match r {
+        Ok(p) if ["do it", "FIRST", "SECOND", "STEERED", "LAST"].iter().all(|w| p.contains(w)) => "complete",
+        Ok(_) => "something is missing",
+        Err(_) => "refused",
+    };
+    println!("{}|{}|{:?}", judge(e.apply_template(&session, tools.clone()).await), judge(e.apply_template(&e.manners.suit(&session), tools).await), e.manners);
     Ok(())
 }

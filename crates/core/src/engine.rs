@@ -21,6 +21,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::manners::{self, Manners};
 use crate::{download, paths};
 
 pub const ENGINE_BUILD: &str = "b12977"; // llama.cpp v1.1.1
@@ -182,6 +183,7 @@ pub struct ToolCall {
 #[derive(Debug, Clone, Default)]
 pub struct ChatResult {
     pub content: String,
+    pub thinking: String,
     pub tool_calls: Vec<ToolCall>,
     pub finish_reason: String,
     pub prompt_tokens: u64,
@@ -217,16 +219,21 @@ impl Brain for Engine {
     }
 }
 
-/// Small models sometimes get stuck repeating a few characters until they run out of room, which can take minutes.
-/// True when the end of the text has been nothing but one short repeated piece for a while.
+/// Small models sometimes get stuck repeating themselves until they run out of room, which can take minutes. True when the
+/// end of the text has been nothing but the same piece for a while: a few characters, or whole functions over and over. A
+/// page may well have a dozen equal cards, so the longer piece has to come many times.
 fn stuck(text: &str) -> bool {
-    const TAIL: usize = 420;
     let b = text.as_bytes();
-    if b.len() < TAIL {
-        return false;
-    }
-    let tail = &b[b.len() - TAIL..];
-    (1..=60).any(|p| tail[p..] == tail[..TAIL - p])
+    let only = |piece: usize, tail: usize| b.len() >= tail && b[b.len() - tail + piece..] == b[b.len() - tail..b.len() - piece];
+    (1..=60).any(|p| only(p, 420)) || (61..=1500).any(|p| only(p, (6 * p).max(4000)))
+}
+
+/// What an engine says about a mistake, in one line. It may quote everything it was given.
+fn reason(text: &str) -> String {
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
+    let said = [&v["error"]["message"], &v["message"], &v["error"]].into_iter().find_map(Value::as_str).unwrap_or(text);
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    if said.chars().count() > 300 { said.chars().take(300).collect::<String>() + "…" } else { said }
 }
 
 pub struct Engine {
@@ -244,6 +251,8 @@ pub struct Engine {
     pub context: u32,
     pub slots: u32,
     pub load_seconds: f64,
+    /// What the model's chat template doesn't accept
+    pub manners: Manners,
     client: reqwest::Client,
 }
 
@@ -421,6 +430,7 @@ impl Engine {
             context: opts.context,
             slots,
             load_seconds: 0.0,
+            manners: Manners::default(),
             client: reqwest::Client::builder().build()?,
         };
         let deadline = Instant::now() + Duration::from_secs(300);
@@ -441,6 +451,7 @@ impl Engine {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+        engine.manners = engine.ask_manners().await;
         engine.load_seconds = started.elapsed().as_secs_f64();
         let me = std::process::id();
         let note = Note { pid, owner: me, url: engine.url.clone(), api_key: engine.api_key.clone(), model: opts.model, adapters: opts.adapters, placement: opts.placement, context: engine.context, slots };
@@ -454,7 +465,9 @@ impl Engine {
             let client = reqwest::Client::builder().build().ok()?;
             let ok = client.get(format!("{}/health", n.url)).timeout(Duration::from_secs(3)).send().await.is_ok_and(|r| r.status().is_success());
             if ok {
-                return Some(Engine { external: None, borrowed: true, placement: n.placement, _job: None, child: Mutex::new(None), url: n.url, api_key: n.api_key, has_profile: n.adapters.len() == 1, n_adapters: n.adapters.len(), context: n.context, slots: n.slots, load_seconds: 0.0, client });
+                let mut e = Engine { external: None, borrowed: true, placement: n.placement, _job: None, child: Mutex::new(None), url: n.url, api_key: n.api_key, has_profile: n.adapters.len() == 1, n_adapters: n.adapters.len(), context: n.context, slots: n.slots, load_seconds: 0.0, manners: Manners::default(), client };
+                e.manners = e.ask_manners().await;
+                return Some(e);
             }
         }
         None
@@ -479,7 +492,31 @@ impl Engine {
             Err(_) => Value::Null,
         };
         let known = props["default_generation_settings"]["n_ctx"].as_u64().or_else(|| ["max_model_len", "context_length", "max_context_length"].iter().find_map(|k| entry[*k].as_u64()));
-        Ok(Engine { borrowed: false, placement: Placement::Gpu, external: Some(entry["id"].as_str().unwrap_or_default().to_string()), _job: None, child: Mutex::new(None), url: base, api_key: String::new(), has_profile: false, n_adapters: 0, context: if context > 0 { context } else { known.unwrap_or(16384).min(131_072) as u32 }, slots: 1, load_seconds: 0.0, client })
+        let mut e = Engine { borrowed: false, placement: Placement::Gpu, external: Some(entry["id"].as_str().unwrap_or_default().to_string()), _job: None, child: Mutex::new(None), url: base, api_key: String::new(), has_profile: false, n_adapters: 0, context: if context > 0 { context } else { known.unwrap_or(16384).min(131_072) as u32 }, slots: 1, load_seconds: 0.0, manners: Manners::default(), client };
+        e.manners = e.ask_manners().await;
+        Ok(e)
+    }
+
+    /// llama.cpp builds a prompt without answering, so this takes a few milliseconds. Other engines don't offer that:
+    /// nothing is known about them then, and nothing is changed.
+    async fn ask_manners(&self) -> Manners {
+        let request = |path: &str, body: Option<Value>| {
+            let url = format!("{}{path}", self.url);
+            let r = if let Some(b) = body { self.client.post(url).json(&b) } else { self.client.get(url) };
+            let r = r.bearer_auth(&self.api_key).timeout(Duration::from_secs(4));
+            async move { r.send().await.ok()?.error_for_status().ok()?.json::<Value>().await.ok() }
+        };
+        let tools = crate::tools::definitions();
+        let mut accepted = [false; 5];
+        for (i, messages) in manners::samples().into_iter().enumerate() {
+            let last = messages.last().and_then(|m| m["content"].as_str().map(str::to_string)).unwrap_or_default();
+            accepted[i] = request("/apply-template", Some(json!({"messages": messages, "tools": tools}))).await.is_some_and(|v| v["prompt"].as_str().is_some_and(|p| p.contains(&last)));
+            if !accepted[0] {
+                break;
+            }
+        }
+        let toolless = accepted[0] && request("/props", None).await.is_some_and(|p| p["chat_template_caps"]["supports_tools"] == false);
+        Manners::of(accepted, toolless)
     }
 
     pub fn is_external(&self) -> bool {
@@ -551,7 +588,7 @@ impl Engine {
         let r = self.client.post(format!("{}/v1/chat/completions", self.url)).bearer_auth(&self.api_key).json(&body).send().await?;
         let status = r.status();
         if !status.is_success() {
-            bail!("the engine returned {status}: {}", r.text().await.unwrap_or_default());
+            bail!("the engine returned {status}: {}", reason(&r.text().await.unwrap_or_default()));
         }
         Ok(r.json().await?)
     }
@@ -559,7 +596,7 @@ impl Engine {
     /// Reads a conversation into the cache of `mode` without answering, so the next real message starts at once.
     /// Used right after switching modes, while you are still typing.
     pub async fn warm(&self, messages: &[Value], tools: &[Value], mode: Mode) -> Result<()> {
-        let mut body = json!({"messages": messages, "max_tokens": 1, "temperature": 0, "cache_prompt": true});
+        let mut body = json!({"messages": self.manners.suit(messages), "max_tokens": 1, "temperature": 0, "cache_prompt": true});
         if !tools.is_empty() {
             body["tools"] = json!(tools);
         }
@@ -573,7 +610,7 @@ impl Engine {
     /// Streams a chat completion; `on` receives the pieces as they arrive. Dropping the future stops the engine.
     pub async fn chat(&self, messages: &[Value], tools: &[Value], mode: Mode, max_tokens: u32, on: OnDelta<'_>) -> Result<ChatResult> {
         let mut body = json!({
-            "messages": messages,
+            "messages": self.manners.suit(messages),
             "stream": true,
             "max_tokens": max_tokens,
             "temperature": 0.3,
@@ -609,7 +646,7 @@ impl Engine {
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            bail!("the engine returned {status}: {text}");
+            bail!("the engine returned {status}: {}", reason(&text));
         }
         let mut result = ChatResult::default();
         let mut buf: Vec<u8> = Vec::new();
@@ -633,10 +670,10 @@ impl Engine {
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(err) = v.get("error") {
-                    return Err(anyhow!("engine error: {err}"));
+                    return Err(anyhow!("engine error: {}", reason(&err.to_string())));
                 }
                 apply_delta(&v, &mut result, on);
-                if stuck(&result.content) || result.tool_calls.last().is_some_and(|c| stuck(&c.arguments)) {
+                if stuck(&result.content) || stuck(&result.thinking) || result.tool_calls.last().is_some_and(|c| stuck(&c.arguments)) {
                     result.finish_reason = "stuck".into();
                     result.tool_calls.pop(); // unfinished
                     return Ok(result); // dropping the stream stops the engine
@@ -671,6 +708,7 @@ fn apply_delta(v: &Value, result: &mut ChatResult, on: OnDelta<'_>) {
     }
     let delta = &choice["delta"];
     if let Some(text) = delta["reasoning_content"].as_str().or(delta["reasoning"].as_str()).filter(|t| !t.is_empty()) {
+        result.thinking.push_str(text);
         on(Delta::Thinking(text));
     }
     if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
@@ -719,7 +757,7 @@ mod tests {
 
     #[test]
     fn mode_fields_are_always_explicit() {
-        let e = Engine { external: None, borrowed: false, placement: Placement::Gpu, _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, client: reqwest::Client::new() };
+        let e = Engine { external: None, borrowed: false, placement: Placement::Gpu, _job: None, child: Mutex::new(None), url: String::new(), api_key: String::new(), has_profile: true, n_adapters: 1, context: 0, slots: 2, load_seconds: 0.0, manners: Manners::default(), client: reqwest::Client::new() };
         assert_eq!(e.mode_fields(Mode::Original), json!({"lora": [{"id": 0, "scale": 0.0}], "id_slot": 0}));
         assert_eq!(e.mode_fields(Mode::Unrestricted(0.875)), json!({"lora": [{"id": 0, "scale": 0.875}], "id_slot": 1}));
     }
@@ -739,6 +777,18 @@ mod tests {
     fn endless_repetition_is_noticed() {
         assert!(stuck(&"\\'".repeat(300)) && stuck(&format!("words = [{}", "'a', ".repeat(120))));
         assert!(!stuck(&"=".repeat(100)) && !stuck(include_str!("engine.rs")));
+        // whole functions, as Qwen3.5 0.8B did for half a minute; but a page with twelve equal cards is fine
+        let function = "def word_count(text):\\n    return len(text.split())\\n\\n\\ndef longest(words):\\n    return max(words, key=len)\\n\\n\\n";
+        assert!(stuck(&format!("first something else {}", function.repeat(50))) && stuck(&function.repeat(50)[..5000]));
+        let card = "<div class=\"card\"><img src=\"placeholder.png\" alt=\"\"><h3>Title</h3><p>Some text about it.</p></div>\\n";
+        assert!(!stuck(&card.repeat(12)) && !stuck(&function.repeat(5)));
+    }
+
+    #[test]
+    fn errors_are_one_line() {
+        assert_eq!(reason("{\"error\":{\"code\":500,\"message\":\"It is\\nbroken\"}}"), "It is broken");
+        assert_eq!((reason("{\"error\":\"model not found\"}").as_str(), reason("Bad Gateway").as_str()), ("model not found", "Bad Gateway"));
+        assert_eq!(reason(&"words ".repeat(4000)).chars().count(), 301);
     }
 
     #[test]

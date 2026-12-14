@@ -24,6 +24,7 @@ pub mod hub;
 pub mod hw;
 pub mod job;
 pub mod library;
+pub mod manners;
 pub mod measure;
 pub mod packages;
 pub mod paths;

@@ -140,6 +140,8 @@ struct Live {
     run: Mutex<Option<tokio::task::JoinHandle<()>>>,
     state: Mutex<RunState>,
     recorder: Mutex<Recorder>,
+    /// The model of which this session has said that it can't use tools
+    told: Mutex<String>,
 }
 
 /// Turns the agent's events into transcript entries.
@@ -478,7 +480,7 @@ impl Hub {
             p.permission = meta.permission;
             p.unrestricted = meta.mode.is_unrestricted() || self.altered().is_some();
         });
-        let live = Arc::new(Live { id: id.into(), project, files, guard, containment, agent: Default::default(), inbox: Default::default(), run: Default::default(), state: Default::default(), recorder: Default::default() });
+        let live = Arc::new(Live { id: id.into(), project, files, guard, containment, agent: Default::default(), inbox: Default::default(), run: Default::default(), state: Default::default(), recorder: Default::default(), told: Default::default() });
         // another call may have opened it in the meantime: keep the first
         let mut map = self.0.live.lock().await;
         let first = map.entry(id.into()).or_insert(live).clone();
@@ -697,6 +699,12 @@ impl Hub {
         }
         let engine = self.ensure_engine().await?;
         self.set_state(live, RunState::Working);
+        if let (true, EngineState::Ready { model, .. }) = (engine.manners.toolless, self.engine_state()) {
+            if std::mem::replace(&mut *live.told.lock().unwrap(), model.clone()) != model {
+                let text = format!("{model} can only talk here. Its chat template has no place for tools, so it can't read or change files, even if it says that it did. For work on files, choose another model.");
+                self.add(live, ItemBody::Notice { level: Level::Warning, text, offer: None });
+            }
+        }
         let meta = self.0.store.session(&live.id)?;
         // decided anew for every turn, because the model may be another one than last time
         let unrestricted = meta.mode.is_unrestricted() || self.altered().is_some();

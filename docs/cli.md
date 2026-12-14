@@ -85,7 +85,7 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 |---|---|---|---|
 | `/model [name]` | The model in use: choose, load, unload |  | `agent model` |
 | `/models [search\|install\|add\|original\|remove]` | All models, with what fits this computer |  | `agent models` |
-| `/abl [model\|find\|import\|test\|remove]` | The abliteration file behind the refusal switch: build it here, or use a ready-made one | `/studio` `/ablate` | `agent abl` |
+| `/abl [name\|find\|import\|test\|remove]` | The abliteration file behind the refusal switch: build it here, or use a ready-made one | `/studio` `/ablate` | `agent abl` |
 | `/compare <question>` | The same question with refusals on and off, side by side |  |  |
 | `/engine [address\|built-in]` | Use Colibri, LM Studio, Ollama or another engine on this computer |  | `agent engine` |
 | `/hardware` | What this computer has, and what is in use right now | `/hw` `/usage` | `agent hardware` |
@@ -162,7 +162,7 @@ The refusal switch needs a small file for each model: it takes out the direction
 
 | | |
 |---|---|
-| `agent abl [model or file.gguf]` | Builds one here, with the method Heretic uses (directional ablation), in our own program. 5 to 20 minutes on a graphics card, without the internet |
+| `agent abl [name or file.gguf]` | Builds one here, with the method Heretic uses (directional ablation), in our own program. 5 to 20 minutes on a graphics card, without the internet |
 | `agent abl find` | Looks for ready-made ones on Hugging Face |
 | `agent abl import <file.gguf or maker/Repo>` | Uses one that somebody else made |
 | `agent abl test` | Counts how often the model refuses by itself |

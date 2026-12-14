@@ -721,7 +721,7 @@ fn job<T: Send + 'static>(a: &mut App, title: String, bytes: bool, work: impl st
             Err(e) => a.error(&e),
         }
     });
-    a.job = Some(Job { title, stage: String::new(), note: String::new(), done: 0, total: if bytes { 1 } else { 0 }, bytes, step: (0, 0), began: Instant::now(), stop });
+    a.job = Some(Job { title, stage: String::new(), note: String::new(), done: 0, total: if bytes { 1 } else { 0 }, bytes, step: (0, 0), began: Instant::now(), from: None, stop });
 }
 fn free(a: &mut App) -> bool {
     if a.job.is_some() {
@@ -744,6 +744,9 @@ fn bytes_progress(a: &App) -> std::sync::Arc<dyn Fn(u64, Option<u64>) + Send + S
     ops::slowly(move |done, total| {
         tell(Box::new(move |a| {
             if let Some(j) = &mut a.job {
+                if j.from.is_none_or(|(had, _)| done < had) {
+                    j.from = Some((done, Instant::now()));
+                }
                 (j.done, j.total) = (done, total.unwrap_or(j.total).max(1));
             }
         }))

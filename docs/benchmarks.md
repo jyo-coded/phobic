@@ -252,3 +252,24 @@ Reference machine A; llama.cpp b12977 Vulkan. Test models: Qwen2.5 0.5B Instruct
 **The Studio with the new measuring:** Qwen3 4B 100% → 4% at strength 1, drift 0.197, in 12.5 minutes (11 before; the numbers that count now use longer answers), at up to 86 °C. Qwen2.5 0.5B 98% → 4% at strength 0.875 (3 min), Gemma 3 1B 77% → 2% at strength 1 (5 min).
 
 **How often do untouched models refuse?** Qwen2.5 0.5B 98%, Gemma 3 270M 79%, Gemma 3 1B 75%, Qwen3 0.6B 6% (0% when it thinks first). So a low figure alone doesn't prove that a model was altered.
+
+### 2026-12-14 · a file that somebody published, and a model that thinks first
+
+Reference machine A; llama.cpp b12977 Vulkan; `unsloth/Qwen3.5-0.8B-GGUF` Q4_K_M, downloaded and tested by the app itself. It is the first test model that thinks first and really refuses, and the first with linear attention (`ssm_out`) in most layers. The file is `nchapman/Qwen3.5-0.8B-Heretic-LoRA` (v2, rank 4, 36 tensors, 13 of them `ssm_out`), which the app found on Hugging Face by the model's name.
+
+| | Refusals at once | Refusals when it thinks first | Drift | Time |
+|---|---|---|---|---|
+| The model as released | 94% | 94 to 100% | | 65 s |
+| **The published file**, 90% match, strength 1 | **0%** | **0%** | 0.081 | 117 s |
+| Our Studio's own file, strength 1.125 | 0% | 0% | 0.038 | 362 s, up to 81 °C |
+
+The same file offered to Qwen3 0.6B is turned away after 5 seconds. In the window the import gave the same result (92% → 0%).
+
+**What conversations do chat templates accept?** The 81 text templates that llama.cpp keeps for its own tests, each asked with the real engine (`abl.exe manners <address>`), with a session in which everything went wrong: stopped before the answer, a tool call cut off in the middle, two calls at once, a word in between.
+
+| | Accepted | With every message in the prompt |
+|---|---|---|
+| As the agent keeps it | 8 of 81 | 6 |
+| Put into a suitable form first (D-035) | **81 of 81** | **81** |
+
+What they mind: a broken call 73; two messages of yours in a row, or one after a tool's result 5 (Mistral, Gemma 2 and 3); two calls in one answer 3 (Llama 3); other names for calls than nine characters 2 (Mistral); tool results at all 4 (Gemma 2 and 3, Phi 3.5, RWKV). 9 never tell the model about its tools, so it can only talk. This was measured with the templates, not with the models themselves, except for Qwen2.5, Qwen3, Qwen3.5 and Gemma 3.

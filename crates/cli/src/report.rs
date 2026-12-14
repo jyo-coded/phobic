@@ -77,7 +77,7 @@ pub fn help_for(c: &Command, look: &Look) -> Vec<Line> {
     for t in match c.name {
         "abl" => &["An abliteration file takes out the direction in a model that leads to refusals, for as long as the switch is on.",
             "The model itself is never changed. /mode switches per session, /compare shows the difference.",
-            "abl <model>            builds one here, with the method Heretic uses (directional ablation), in our own program",
+            "abl <name>             builds one for that model here, with the method Heretic uses (directional ablation), in our own program",
             "abl find               looks for a ready-made one on Hugging Face",
             "abl import <file>      uses one from this computer, or maker/Repo from Hugging Face. It is compared with your",
             "                       copy of the model, made anew from it, and tested before the switch uses it",

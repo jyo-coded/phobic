@@ -320,11 +320,7 @@ impl App {
             let full = (part * n as f64) as usize;
             let count = match (j.bytes, j.total) {
                 (_, 0) => String::new(),
-                (true, _) => {
-                    let rate = j.done as f64 / j.began.elapsed().as_secs_f64().max(0.5) / 1e6;
-                    let left = if rate > 0.05 { (j.total - j.done.min(j.total)) as f64 / 1e6 / rate } else { 0.0 };
-                    format!("  {:.0} of {:.0} MB, {rate:.1} MB/s, {:.0} min left", j.done as f64 / 1e6, j.total as f64 / 1e6, (left / 60.0).ceil())
-                }
+                (true, _) => j.from.map(|(had, at)| pace(j.done, j.total, had, at.elapsed().as_secs_f64())).unwrap_or_default(),
                 _ if j.step.1 > 1 => format!("  step {} of {}", j.step.0, j.step.1),
                 _ => String::new(),
             };
@@ -551,5 +547,31 @@ impl App {
         }
         out.push(bar().add("Enter choose · Esc no · Ctrl+C stop the agent", look.dim()).cut(w));
         (out, None)
+    }
+}
+
+/// "422 of 533 MB, 1.1 MB/s, 2 min left". `had` bytes were there before this began, `s` seconds ago.
+fn pace(done: u64, total: u64, had: u64, s: f64) -> String {
+    let mb = |n: u64| n as f64 / 1e6;
+    let amount = if total > 1 { format!("  {:.0} of {:.0} MB", mb(done), mb(total)) } else { format!("  {:.0} MB", mb(done)) };
+    let rate = mb(done.saturating_sub(had)) / s.max(0.1);
+    if s < 1.0 || rate < 0.05 {
+        return amount;
+    }
+    let left = mb(total.saturating_sub(done)) / rate;
+    amount + &format!(", {rate:.1} MB/s") + &if total <= 1 { String::new() } else if left < 60.0 { ", less than a minute left".into() } else { format!(", {:.0} min left", (left / 60.0).ceil()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pace;
+
+    #[test]
+    fn a_download_that_goes_on_is_not_faster_than_it_is() {
+        assert_eq!(pace(422_000_000, 533_000_000, 417_000_000, 5.0), "  422 of 533 MB, 1.0 MB/s, 2 min left");
+        assert_eq!(pace(422_000_000, 533_000_000, 417_000_000, 0.4), "  422 of 533 MB", "too early to tell");
+        assert_eq!(pace(500_000_000, 533_000_000, 0, 50.0), "  500 of 533 MB, 10.0 MB/s, less than a minute left");
+        assert_eq!(pace(5_000_000, 1, 0, 5.0), "  5 MB, 1.0 MB/s", "some servers don't say how much it will be");
+        assert_eq!(pace(5_000_000, 9_000_000, 5_000_000, 30.0), "  5 of 9 MB", "it stands still");
     }
 }

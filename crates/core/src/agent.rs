@@ -263,7 +263,7 @@ impl Agent {
         let defs = tools::definitions();
         let mut stats = Stats::default();
         let check = self.check_for(text);
-        let (mut reminded, mut cut_offs, mut checks_run) = (false, 0, 0);
+        let (mut reminded, mut cut_offs, mut checks_run, mut silent) = (false, 0, 0, false);
         // whether code changed since the last passing check
         let mut unchecked = false;
         let mut used_tools = false;
@@ -301,9 +301,12 @@ impl Agent {
             let result = match self.brain.chat(&self.messages, &defs, self.mode, max_tokens, &mut on).await {
                 Ok(r) => r,
                 // a call cut off half-way can't be parsed: ask for smaller steps instead of ending the task
-                Err(e) if e.to_string().contains("Failed to parse tool call") && cut_offs < 2 => {
+                Err(e) if e.to_string().contains("Failed to parse tool call") => {
                     cut_offs += 1;
-                    self.messages.push(note("Your last reply was cut off before the tool call was complete. Keep each tool call short: write a large file in parts (a first version with write_file, then additions with edit_file)."));
+                    if cut_offs > 2 {
+                        return Err(e.context("The model's answer was cut off in the middle of a tool call three times. Split the task into smaller steps, or use a larger model."));
+                    }
+                    self.messages.push(note(format!("Your last reply was cut off before the tool call was complete. {IN_PARTS}")));
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -338,7 +341,14 @@ impl Agent {
                     sink(AgentEvent::Notice { level: Level::Warning, text: "The model kept repeating itself, so it was stopped. Try a smaller step, or say it differently.".into(), offer: None });
                     break;
                 }
-                self.messages.push(note("You got stuck repeating the same characters and were stopped. Write the code again in a simpler way."));
+                self.messages.push(note("You got stuck repeating yourself and were stopped. Go on in a simpler way."));
+                continue;
+            }
+            // models that think first sometimes stop there, and you would be left without a word
+            let wordless = calls.is_empty() && content.trim().is_empty();
+            if wordless && !silent && self.inbox.lock().unwrap().is_empty() {
+                silent = true;
+                self.messages.push(note("You stopped without an answer. If something is left to do, do it now. If not, tell the user in a few words what you did or found."));
                 continue;
             }
             let mut assistant = json!({"role": "assistant", "content": content});
@@ -381,6 +391,9 @@ impl Agent {
                     let offer = if self.mode.is_unrestricted() { Offer::RetryStronger } else { Offer::RetryUnrestricted };
                     sink(AgentEvent::Notice { level: Level::Info, text: "The model declined.".into(), offer: Some(offer) });
                 }
+                if wordless {
+                    sink(AgentEvent::Notice { level: Level::Info, text: "The model stopped without an answer. Ask again, perhaps in other words.".into(), offer: None });
+                }
                 sink(AgentEvent::Prompt(self.messages.clone()));
                 return Ok(stats);
             }
@@ -388,9 +401,12 @@ impl Agent {
             for call in calls {
                 used_tools = true;
                 let args: Value = serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
-                sink(AgentEvent::ToolStart { name: call.name.clone(), target: tools::target_of(&call.name, &args) });
+                let broken = args.as_object().is_none_or(|o| o.is_empty()) && call.name != "list_dir";
+                sink(AgentEvent::ToolStart { name: call.name.clone(), target: if broken { partial_path(&call.arguments) } else { tools::target_of(&call.name, &args) } });
                 let signature = format!("{}:{args}", call.name);
-                let mut out = if args.as_object().map(|o| o.is_empty()).unwrap_or(true) && call.name != "list_dir" {
+                let mut out = if broken && result.finish_reason == "length" {
+                    ToolOutput { content: format!("This call was too long and was cut off, so nothing was done. {IN_PARTS}"), note: "Too long, it was cut off".into(), ..Default::default() }
+                } else if broken {
                     ToolOutput { content: format!("The arguments for {} were not valid JSON: {}", call.name, truncate(&call.arguments, 200)), note: "The call was malformed".into(), ..Default::default() }
                 } else if failed.contains(&signature) {
                     ToolOutput { content: "You already made exactly this call and it failed. Do something different.".into(), note: "Repeated a failing call".into(), ..Default::default() }
@@ -441,6 +457,7 @@ impl Agent {
     }
 }
 
+const IN_PARTS: &str = "Keep each tool call short: write a large file in parts (a first version with write_file, then additions with edit_file).";
 const PLAN_ONLY: &str = "\n\n[Plan only: don't change files or run programs. Look at the code you need, then write a short, concrete plan.]";
 const PLAN_OVER: &str = "\n\n[The plan-only mode has ended. If this message asks for changes, you can make them now with your tools.]";
 
@@ -559,6 +576,17 @@ mod tests {
         lab.agent.inbox.lock().unwrap().push_back("use tabs".into());
         lab.run("hello").await;
         assert!(lab.log().contains(&"injected use tabs".to_string()) && lab.last_seen().contains("use tabs"));
+    }
+
+    #[tokio::test]
+    async fn silence_is_asked_about_once() {
+        let mut lab = Lab::new("silent", 8192, vec![call("list_dir", json!({})), say(" \n"), say("It has one file.")]);
+        lab.run("what is in here?").await;
+        assert!(lab.last_seen().contains("stopped without an answer"));
+        assert_eq!(lab.log().iter().filter(|l| l.contains("without an answer")).count(), 0);
+        let mut lab = Lab::new("silent2", 8192, vec![say(""), say("")]);
+        assert_eq!(lab.run("hello").await.steps, 2);
+        assert_eq!(lab.log().iter().filter(|l| l.contains("without an answer")).count(), 1);
     }
 
     #[tokio::test]

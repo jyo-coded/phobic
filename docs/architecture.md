@@ -42,6 +42,7 @@ How the product is built today (2026-12-14). Why it is built this way is in [dec
 | `sandbox` | Uses the enforced sandbox of Windows (`agent-sandbox` accounts) or Linux (bubblewrap) |
 | `engine` | Installs, starts and shares llama-server; the refusal switch; external engines |
 | `app`, `hw`, `catalog`, `library`, `gguf` | Hardware scan, memory plan, models and what is inside a model file |
+| `manners` | Finds out what a model's chat template doesn't accept, and puts every conversation into a form it does, right before it is sent |
 | `measure` | Asks a model the test questions: how often it refuses, how far everyday answers drift, whether it still makes sense. For models that think first, too |
 | `studio`, `profile` | Builds the abliteration file for a model; keeps them, with a copy of each one that is replaced |
 | `abliteration` | Finds ready-made files, compares them with the model's weights, makes them anew from these, tests them |

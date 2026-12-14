@@ -513,6 +513,11 @@ fn unknown_words_are_explained() {
     s.until("Nothing changed yet.");
     s.send("/mode off");
     s.until("needs the built-in engine");
+    // a command explains itself, also outside of a session
+    for (args, has) in [(&["abl", "--help"][..], "abl import <file>"), (&["models", "-h"], "agent models"), (&["run", "--help"], "agent run")] {
+        let o = lab.piped(args);
+        assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains(has), "{args:?}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
 }
 
 /// What is gone from a model can't be switched on. The same engine, once with an ordinary name and once with one that
