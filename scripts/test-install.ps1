@@ -103,7 +103,7 @@ try {
     Check 'the old command line is replaced, and a file of yours in its folder stays' ($r.code -eq 0 -and (Test-Path "$cli\phobic.exe") -and -not (Test-Path "$oldcli\agent.exe") -and -not (Test-Path "$oldcli\tools") -and (Test-Path "$oldcli\notes.txt") -and -not (Test-Entry 'agent-cli') -and (Test-Entry 'phobic-cli'))
     Check 'the PATH leads to the new one only' ((Get-TestPath) -eq "C:\Tools;$cli")
     $s = & "$cli\phobic.exe" status | Out-String
-    Check 'it goes on with the settings and the folder it had' ($s.Contains('LocalCodingAgent') -and (& "$cli\phobic.exe" settings scheme | Out-String).Contains('ryu') -and -not (Test-Path $data))
+    Check 'it goes on with the settings and the folder it had' ($s.Contains('LocalCodingAgent') -and (& "$cli\phobic.exe" settings theme | Out-String).Contains('ryu') -and -not (Test-Path $data))
     Check 'the old command still works' ((cmd /c "`"$cli\agent.cmd`" --version 2>&1" | Out-String) -match '^phobic \d')
     $r = Invoke-Setup $pd
     Check 'the old desktop app is replaced, too' ($r.code -eq 0 -and (Test-Path "$app\phobic-desktop.exe") -and -not (Test-Path $oldapp) -and -not (Test-Path $oldlink) -and (Test-Path $link) -and -not (Test-Entry 'agent-desktop'))

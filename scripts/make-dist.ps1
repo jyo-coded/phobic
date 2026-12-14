@@ -25,7 +25,7 @@ if (-not $NoBuild) {
 
 New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\tools", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
 # the programs from before the product had its name; one that is open goes on until it is closed
-foreach ($f in 'agent.exe', 'agent.exe.old', 'agent-desktop.exe', 'agent-desktop.exe.old') { Remove-Item (Join-Path $dist $f) -ErrorAction SilentlyContinue }
+foreach ($f in 'agent.exe', 'agent.exe.old', 'agent-desktop.exe', 'agent-desktop.exe.old', 'tools\agent-sandbox.exe') { Remove-Item (Join-Path $dist $f) -ErrorAction SilentlyContinue }
 foreach ($exe in 'phobic.exe', 'phobic-desktop.exe') {
     $to = Join-Path $dist $exe
     Remove-Item "$to.old" -ErrorAction SilentlyContinue
