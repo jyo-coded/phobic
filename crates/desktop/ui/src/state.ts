@@ -139,6 +139,25 @@ export async function pickProject(path: string | null = null) {
   if (p) await newSession(p.id);
 }
 
+/** Goes on in another folder; without one you are asked for it. A session belongs to its folder, with everything that can
+    be undone there. So one that has begun stays as it is and a new one starts. What you typed and chose in a session that
+    hasn't begun comes along. */
+export async function switchFolder(project?: number) {
+  const from = app.open, p = project ?? (await act("open_project", { path: null }))?.id;
+  if (p === undefined || p === from?.project.id) return;
+  const { id, turns, permission, mode } = { ...from?.meta };
+  await newSession(p);
+  const to = app.open;
+  if (!id || turns || !to || to.project.id !== p) return;
+  if (to.meta.permission !== permission) await act("set_permission", { id: to.meta.id, permission: permission! });
+  const off = mode!.kind === "unrestricted";
+  if (JSON.stringify(to.meta.mode) !== JSON.stringify(mode) && (!off || app.status?.profile)) await act("set_mode", { id: to.meta.id, off, strength: mode!.kind === "unrestricted" ? mode!.strength : null });
+  const typed = localStorage.getItem(`draft:${id}`), there = localStorage.getItem(`draft:${to.meta.id}`);
+  if (!typed) return;
+  localStorage.removeItem(`draft:${id}`);
+  fill(there ? `${there}\n\n${typed}` : typed); // something was left there before: nothing you wrote gets lost
+}
+
 export async function saveSettings(change: Partial<C.Settings>) {
   const before = { ...app.settings };
   set("settings", change);

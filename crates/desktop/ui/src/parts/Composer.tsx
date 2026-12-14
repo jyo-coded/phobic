@@ -2,7 +2,7 @@
 import type * as C from "@core";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { extra, place } from "../extra";
-import { act, altered, app, busy, insert, isOff, loose, newSession, set, showOriginal, toast } from "../state";
+import { act, altered, app, busy, insert, isOff, loose, newSession, set, showOriginal, switchFolder, toast } from "../state";
 import { IconButton, Menu, MenuButton, type MenuItem } from "./controls";
 import { DiffView } from "./Diff";
 import { Icon, type IconName } from "./Icon";
@@ -100,6 +100,22 @@ function Refusals() {
     <MenuButton class={`chip ${loose() ? "off" : ""}`} label="Refusals" items={items} up>
       <Icon name={loose() ? "lock-open" : "lock"} small />
       <span>{isOff(meta()) ? "Refusals off" : altered()?.label ?? "Refusals on"}</span>
+    </MenuButton>
+  );
+}
+
+/** The folder this session works in, and the way to another one. */
+function Folder() {
+  const here = () => app.open!.project;
+  const items = (): MenuItem[] => [
+    ...(app.open!.meta.turns ? [{ title: "This session stays in its folder. Another folder starts a new one." }] : []),
+    ...[here(), ...app.projects.filter((p) => p.id !== here().id && p.exists).slice(0, 7)].map((p) => ({ label: p.name, more: p.path, icon: "folder" as IconName, on: p.id === here().id, run: () => void switchFolder(p.id) })),
+    "line",
+    { label: "Open another folder…", icon: "folder-open", run: () => void switchFolder() },
+  ];
+  return (
+    <MenuButton class="chip where" label="Folder" tip={`Folder: ${here().path}`} items={items} up>
+      <Icon name="folder" small /><span class="cut hide-narrow">{here().name}</span>
     </MenuButton>
   );
 }
@@ -230,6 +246,7 @@ export function Composer(p: { away: boolean; onJump: () => void }) {
           <textarea ref={el} rows="1" placeholder={hint()} aria-label="Message" spellcheck={false} onInput={typed} onKeyDown={keys} onBlur={() => setTimeout(() => setWord(null), 150)} />
           <div class="row">
             <IconButton icon="at-sign" small label="Mention a file" onClick={() => { const i = el.selectionStart; put(`${el.value.slice(0, i)}${i && !/\s$/.test(el.value.slice(0, i)) ? " " : ""}@${el.value.slice(i)}`); el.focus(); el.selectionStart = el.selectionEnd = el.value.indexOf("@", Math.max(0, i - 1)) + 1; void look(); }} />
+            <Folder />
             <MenuButton class="chip" label="How much it may do" up items={() => permissions.map(([v, label, more, icon]) => ({ label, more, icon, on: app.open!.meta.permission === v, run: () => void act("set_permission", { id: id(), permission: v }) }))}>
               <Icon name={permission()[3]} small /><span>{permission()[1]}</span>
             </MenuButton>

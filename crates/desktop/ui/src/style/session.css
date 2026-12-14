@@ -172,6 +172,7 @@ button.chip:hover, .chip.on { background: var(--hover); color: var(--ink); }
 .composer .row { display: flex; align-items: center; gap: 2px; padding: 4px 8px 8px 9px; }
 .composer .row .chip { height: 30px; }
 .composer .row .grow { flex: 1; }
+.composer .row .chip.where { flex: 0 100 auto; max-width: 180px; }
 .composer .chip.off { color: var(--ember); background: var(--ember-tint); }
 .composer .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px 0; }
 .composer .file button { margin-right: -3px; border-radius: 3px; color: var(--ink-3); }

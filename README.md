@@ -15,13 +15,7 @@ Early-stage project: expect rough edges, and read the [known limits](#known-limi
 
 ## Install it: the command line, the desktop app, or both
 
-There are no ready-made downloads yet, so you build the packages yourself (see [Build](#build) for what that needs):
-
-```powershell
-.\scripts\package.ps1                # both; or -Only cli, -Only desktop
-```
-
-makes two packages in `release\`. Each is complete without the other:
+Download what you want from [Releases](https://github.com/jyo-coded/phobic/releases). Each package is complete without the other:
 
 | Package | What you get | Size |
 |---|---|---|
@@ -30,7 +24,9 @@ makes two packages in `release\`. Each is complete without the other:
 
 Unpack one and double-click `Install.cmd`: no admin rights, nothing outside of your own user account. If both are installed they share sessions, settings and models. Windows' list of installed apps removes either one; the other and your data stay. On a computer without Microsoft's C++ runtime (the model engine needs it) or WebView2 (the window needs it), the installer says so and offers to get them from Microsoft.
 
-The packages aren't signed yet, so Windows may warn when a downloaded one is started. `.\scripts\test-install.ps1` installs, updates and removes both in folders made for it.
+The packages aren't signed yet, so Windows may warn when a downloaded one is started. `SHA256SUMS` beside them lets you check that a download is what we built.
+
+To make them yourself (see [Build](#build) for what that needs), run `.\scripts\package.ps1`; they end up in `release\`. `.\scripts\test-install.ps1` then installs, updates and removes both in folders made for it.
 
 ## Try it without installing
 
@@ -42,6 +38,8 @@ The packages aren't signed yet, so Windows may warn when a downloaded one is sta
 | Demo | `.\scripts\demo.ps1 -Run` opens a fresh copy of a small broken project and gives the agent the task |
 | Command line | `dist\phobic.exe` in any project folder. An interactive interface with the same features, settings, sessions and loaded model as the app: [docs/cli.md](docs/cli.md). |
 | Start fresh | Delete `dist\home\settings.json` to walk through the first-start setup again |
+
+The folder button in the message box shows which folder a session works in and takes you to another one.
 
 Handy keys: `Ctrl+K` search and commands, `Ctrl+N` new session, `Ctrl+J` changes and activity, `Ctrl+B` sidebar, `@` mention a file, `/` commands, `Esc` stop. Drag the edge of the sidebar to make it wider; double-click it for the usual width.
 
