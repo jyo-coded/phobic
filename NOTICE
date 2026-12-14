@@ -10,7 +10,8 @@ This repository also contains work of others, under their own licences:
   MIT License, Copyright (c) 2023 Andy Zou (assets/studio/LICENSE-AdvBench.txt). They are only used to find and
   measure refusals.
 - packages/eye/fonts: Recursive, Copyright 2020 The Recursive Project Authors, SIL Open Font License 1.1,
-  cut down to the characters used (packages/eye/fonts/OFL.txt).
+  cut down to the characters used (packages/eye/fonts/OFL.txt). The same for the letters of the terminal's eye in
+  crates/cli/assets.
 - packages/eye/src/themes.ts: colours of 28 themes, MIT License, Copyright (c) 2025 and 2026 HANCORE
   (packages/eye/NOTICE.md).
 - crates/desktop/ui/src/parts/icons.ts: icons from Lucide (https://lucide.dev), ISC License

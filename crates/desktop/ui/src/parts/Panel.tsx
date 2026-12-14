@@ -38,7 +38,7 @@ async function restore(paths: string[] | null, undo: boolean) {
   const id = app.open!.meta.id;
   let r = await act("undo", { id, paths, undo, force: false });
   if (r?.conflicts.length) {
-    const a = await ask({ title: "Changed since", text: `${r.conflicts.join(", ")}\n\nYou or another program edited this after the agent did. Going ahead would overwrite that.`, yes: "Overwrite", bad: true });
+    const a = await ask({ title: "Changed since", text: `${r.conflicts.join(", ")}\n\nYou or another program edited this after PHOBIC did. Going ahead would overwrite that.`, yes: "Overwrite", bad: true });
     if (a === "yes") r = await act("undo", { id, paths: r.conflicts, undo, force: true });
   }
   if (r?.files.length) toast(`${undo ? "Undone" : "Restored"}: ${many(r.files.length, "file")}.`);
@@ -70,7 +70,7 @@ function Changes() {
   const live = () => all().filter((c) => !c.undone);
   const sum = (k: "added" | "removed") => live().reduce((n, c) => n + c[k], 0);
   return (
-    <Show when={all().length} fallback={<div class="empty">Files the agent changes appear here, with a way back for each of them.</div>}>
+    <Show when={all().length} fallback={<div class="empty">Files PHOBIC changes appear here, with a way back for each of them.</div>}>
       <div style="display: flex; align-items: center; gap: 8px; min-height: 30px; margin-bottom: 6px">
         <span style="flex: 1" class="num">{many(live().length, "file")} <span class="plus">+{sum("added")}</span> <span class="minus">−{sum("removed")}</span></span>
         <Show when={live().length} fallback={<button class="btn small" disabled={busy()} onClick={() => restore(null, false)}><Icon name="redo-2" small />Bring all back</button>}>
@@ -78,7 +78,7 @@ function Changes() {
         </Show>
       </div>
       <For each={all()}>{(c) => <Changed c={c} start={all().length === 1} />}</For>
-      <Show when={app.open!.partial_undo}><p class="dim" style="margin-top: 14px">This project is very large. Changes made by commands are only tracked for part of it; changes the agent makes itself are always here.</p></Show>
+      <Show when={app.open!.partial_undo}><p class="dim" style="margin-top: 14px">This project is very large. Changes made by commands are only tracked for part of it; changes PHOBIC makes itself are always here.</p></Show>
     </Show>
   );
 }

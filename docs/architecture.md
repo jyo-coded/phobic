@@ -103,7 +103,7 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 
 - `commands.rs` and `settings.rs` describe every command and setting once: for help, completion, lists, scripts and the manual ([cli.md](cli.md)).
 - `view.rs` draws entries of the conversation, `report.rs` the answers of commands; both are used inside a session and outside of one. `ops.rs` holds what both ways in do before they call the core.
-- `tui/`: `app.rs` is the state and the loop, `draw.rs` the live area, `act.rs` the commands, `menu.rs` lists and forms, `screen.rs` writes, `style.rs` cleans and colours all text, `md.rs` Markdown as it arrives, `eye.rs` and `mind.rs` the eye and its moods, `caps.rs` what the terminal can do.
+- `tui/`: `app.rs` is the state and the loop, `draw.rs` the live area, `act.rs` the commands, `menu.rs` lists and forms, `screen.rs` writes, `style.rs` cleans and colours all text, `md.rs` Markdown as it arrives, `eye.rs` and `mind.rs` the eye and its moods, `fine.rs` the eye as a picture, `caps.rs` what the terminal can do.
 - `plain.rs` is the same without a live area, for pipes, `phobic run`, simple terminals and screen readers.
 - The tests in `crates/cli/tests` run the real program in a pseudo terminal against a scripted stand-in for an engine.
 

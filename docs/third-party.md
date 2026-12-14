@@ -2,7 +2,7 @@
 
 Written by `scripts/licences.py`; run it again after changing dependencies. The [register](licensing.md) explains the policy and lists programs, models and data.
 
-514 Rust libraries and 8 web libraries. Licences by count: MIT OR Apache-2.0 (242), MIT (128), Apache-2.0 OR MIT (53), Unlicense OR MIT (19), Zlib OR Apache-2.0 OR MIT (18), Unicode-3.0 (18), MPL-2.0 (5), Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (5).
+518 Rust libraries and 8 web libraries. Licences by count: MIT OR Apache-2.0 (243), MIT (128), Apache-2.0 OR MIT (53), Unlicense OR MIT (19), Zlib OR Apache-2.0 OR MIT (18), Unicode-3.0 (18), Apache-2.0 (7), MPL-2.0 (5).
 
 Every one allows closed-source, commercial use. The licence texts themselves ship with each package as `LICENCES.txt` (the notice obligation of MIT, BSD and Apache-2.0); `scripts/package.ps1` writes them.
 
@@ -10,6 +10,8 @@ Every one allows closed-source, commercial use. The licence texts themselves shi
 
 | Library | Version | Licence |
 |---|---|---|
+| ab_glyph | 0.2.33 | Apache-2.0 |
+| ab_glyph_rasterizer | 0.1.10 | Apache-2.0 |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause |
@@ -264,6 +266,7 @@ Every one allows closed-source, commercial use. The licence texts themselves shi
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | option-ext | 0.2.0 | MPL-2.0 |
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 |
+| owned_ttf_parser | 0.25.3 | Apache-2.0 |
 | pango | 0.22.9 | MIT |
 | pango-sys | 0.22.11 | MIT |
 | parking | 2.2.1 | Apache-2.0 OR MIT |
@@ -421,6 +424,7 @@ Every one allows closed-source, commercial use. The licence texts themselves shi
 | try-lock | 0.2.5 | MIT |
 | ts-rs | 12.0.1 | MIT |
 | ts-rs-macros | 12.0.1 | MIT |
+| ttf-parser | 0.25.1 | MIT OR Apache-2.0 |
 | typeid | 1.0.3 | MIT OR Apache-2.0 |
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | uds_windows | 1.2.1 | MIT |

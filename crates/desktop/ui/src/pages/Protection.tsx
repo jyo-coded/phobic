@@ -22,7 +22,7 @@ export function Protection() {
     const steps = await act("sandbox_setup");
     await status();
     setWork("");
-    if (steps) { toast("Done. Windows now holds the agent's commands."); void test(); }
+    if (steps) { toast("Done. Windows now holds PHOBIC's commands."); void test(); }
   };
   const test = async () => {
     setWork("test");
@@ -30,7 +30,7 @@ export function Protection() {
     setWork("");
   };
   const remove = async () => {
-    const a = await ask({ title: "Remove the sandbox?", text: "Its two accounts, the network filters and every permission it was given are deleted. The agent asks more often afterwards, and commands could ignore the guard's network checks. Windows asks for admin rights.", yes: "Remove", bad: true });
+    const a = await ask({ title: "Remove the sandbox?", text: "Its two accounts, the network filters and every permission it was given are deleted. PHOBIC asks more often afterwards, and commands could ignore the guard's network checks. Windows asks for admin rights.", yes: "Remove", bad: true });
     if (a !== "yes") return;
     setWork("remove");
     if (await act("sandbox_remove")) toast("The sandbox is removed completely.");
@@ -44,7 +44,7 @@ export function Protection() {
     <div class="page">
       <div class="in">
         <h1>Protection</h1>
-        <p class="lead">Everything the agent does passes these layers, whatever the model says and whether refusals are on or off.</p>
+        <p class="lead">Everything PHOBIC does passes these layers, whatever the model says and whether refusals are on or off.</p>
 
         <div class="card layers">
           <div class="layer held">
@@ -55,7 +55,7 @@ export function Protection() {
             <Icon name={on() ? "shield-check" : "shield-alert"} />
             <h3>{on() ? "Windows holds the commands" : "Commands are checked, but not held"}</h3>
             <p>
-              <Show when={on()} fallback={app.settings.sandbox_off && app.sandbox?.enforced ? "The sandbox is set up but switched off. A program could ignore the guard's network checks or change files outside your project." : "Until this is set up, a program the agent starts could ignore the guard's network checks or change files outside your project. Setting it up takes a minute and asks for admin rights once."}>
+              <Show when={on()} fallback={app.settings.sandbox_off && app.sandbox?.enforced ? "The sandbox is set up but switched off. A program could ignore the guard's network checks or change files outside your project." : "Until this is set up, a program PHOBIC starts could ignore the guard's network checks or change files outside your project. Setting it up takes a minute and asks for admin rights once."}>
                 Commands run as a separate Windows account that can't open your personal folder, can only change the project, and has no network except through the guard.
               </Show>
             </p>

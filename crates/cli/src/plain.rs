@@ -262,7 +262,7 @@ fn ask(r: &ApprovalRequest, out: Out) -> Answer {
     }
     let list = App::answers(r);
     let words = list.iter().map(|(k, t, _)| format!("[{k}] {t}")).collect::<Vec<_>>().join("   ");
-    let a = out.ask(&format!("  {words}\n  (anything else: no, and the agent is told what you wrote) "));
+    let a = out.ask(&format!("  {words}\n  (anything else: no, and PHOBIC is told what you wrote) "));
     match list.into_iter().find(|(k, _, _)| a.eq_ignore_ascii_case(&k.to_string()) || (*k == 'y' && a.eq_ignore_ascii_case("yes"))) {
         Some((_, _, Some(answer))) => answer,
         Some(_) => Answer::no(),

@@ -105,6 +105,18 @@ impl Line {
         self.0.iter().map(|(t, _)| t.as_str()).collect()
     }
     /// At most this wide; a cut end is marked.
+    /// What comes after the first `width` columns
+    pub fn skip(&self, width: usize) -> Line {
+        let (mut out, mut left) = (Line::new(), width);
+        for (text, style) in &self.0 {
+            let from = text.char_indices().find(|(_, c)| { let w = c.width().unwrap_or(0); if left >= w { left -= w; left == 0 && w == 0 } else { true } }).map(|(i, _)| i);
+            if let Some(i) = from {
+                left = 0;
+                out.push(text[i..].to_string(), *style);
+            }
+        }
+        out
+    }
     pub fn cut(self, width: usize) -> Line {
         if self.width() <= width {
             return self;
@@ -211,6 +223,7 @@ fn plain(c: char) -> char {
         '▒' | '▃' => '=',
         '░' | '▂' => ':',
         '▁' => '_',
+        '\u{2800}'..='\u{28ff}' => if c as u32 & 0b0001_1011 != 0 { '-' } else { '_' },
         '“' | '”' => '"',
         '‘' | '’' => '\'',
         '\u{a0}' => ' ',

@@ -28,7 +28,7 @@ Without a model it says so and shows what to do. Nothing is downloaded without a
 Your terminal's own scrollback keeps the conversation: scroll, select and copy as always. Only the lines at the bottom move: the eye with its readout, and the prompt.
 
 - **A question of the guard** takes the place of the prompt, in yellow, with the whole command or change. `y` allows it once, `n` says no and lets you say what to do instead. Keys you were still typing when it appeared don't count as an answer.
-- **The line under the prompt** shows the mode after the manner of an editor, how free the agent is, the last step as you would type it, the speed, and how full the context is.
+- **The line under the prompt** shows the mode after the manner of an editor, how free PHOBIC is, the last step as you would type it, the speed, and how full the context is.
 
 | Key | |
 |---|---|
@@ -38,7 +38,7 @@ Your terminal's own scrollback keeps the conversation: scroll, select and copy a
 | `@` | Mention a file |
 | `↑` `↓` | Earlier messages of this folder, also those from the desktop app |
 | `Shift+Tab` | Work freely → ask first → plan only |
-| `Esc` | Stop the agent; close a list; clear the line. Twice: go back to an earlier message |
+| `Esc` | Stop PHOBIC; close a list; clear the line. Twice: go back to an earlier message |
 | `Ctrl+O` | The whole output of the last step, or the whole of a question |
 | `Ctrl+T` / `Ctrl+L` | Themes / draw the window again |
 | `Ctrl+C` | Stop. Twice: leave |
@@ -97,7 +97,7 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 | `/policy` | What protects you, and how well it holds | `/protection` | `phobic policy` |
 | `/proxy [hold\|allow\|block\|forget]` | The one door to the network, and your rules for it | `/sites` | `phobic proxy` |
 | `/guard [all\|refused\|asked\|network]` | What the guard decided | `/activity` `/log` | `phobic guard` |
-| `/sandbox [test\|setup\|on\|off\|remove]` | Let the system hold the agent's commands, and try to break out | `/protect` | `phobic sandbox` |
+| `/sandbox [test\|setup\|on\|off\|remove]` | Let the system hold PHOBIC's commands, and try to break out | `/protect` | `phobic sandbox` |
 
 **Look**
 
@@ -121,7 +121,7 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 
 | Name | What it is | Values |
 |---|---|---|
-| `permission` | **New sessions.** How much the agent may do without asking. Every session can have its own | `auto`, `ask`, `plan` |
+| `permission` | **New sessions.** How much PHOBIC may do without asking. Every session can have its own | `auto`, `ask`, `plan` |
 | `verify` | **Check before finishing.** Runs the project's own tests after changes, and fixes what fails before it says it is done | on, off |
 | `purpose` | **Mostly used for.** Decides which models are recommended | `coding`, `security`, `general`, `writing` |
 | `model` | **Model.** The one that answers | with `/model` |
@@ -134,7 +134,8 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 | `hold` | **Hold every connection.** Nothing leaves without your yes, not even to sites that are normally open | on, off |
 | `allowed` | **Sites always allowed.** Your own rules, on top of the built-in ones | with `/proxy allow <site>` |
 | `blocked` | **Sites always blocked.** Your own rules, on top of the built-in ones | with `/proxy block <site>` |
-| `eye` | **Show the eye.** The agent's companion. It shows what is really going on, and protects nothing | on, off |
+| `eye` | **Show the eye.** PHOBIC's companion. It shows what is really going on, and protects nothing | on, off |
+| `fine-eye` | **Finely drawn eye.** A picture made of tiny letters, in terminals that can show one (Windows Terminal). Off: made of text | on, off |
 | `eye-size` | **Size of the eye.** 140 to 440, as in the desktop app: 30 to 52 columns here | 140 to 440 |
 | `blink` | **A life of its own.** It blinks, looks at what you type, then at you, and dozes off | on, off |
 | `scan` | **Reads your request.** It goes through your words when they arrive | on, off |
@@ -194,6 +195,10 @@ The limits of the guard's rules are those of the desktop app; they are listed in
 ## The eye
 
 It is the eye of the desktop app in characters: it reads your request, follows the answer as it is written, looks at the prompt while you type and at you when you stop, goes wide and yellow when a question waits, red when something is refused, and falls asleep after a while. A busy look needs a busy agent. The figures beside it are where the pupil is, the last bytes that came from the model or a program, and how many in each tenth of a second.
+
+Its colour is the refusal switch: hazel green while refusals are on, amber when they are off, red-orange when they are off and stronger, grey when nothing is known.
+
+Where the terminal can show pictures between the lines, it is the very eye of the desktop app, drawn from letters much smaller than the terminal's own. Windows Terminal can do that since version 1.22; PHOBIC asks it at the start. Everywhere else the eye is made of the terminal's own characters. `phobic settings fine-eye off` does the same by choice.
 
 `/eye` shows its switches. In a window that is too low it becomes five characters in the last line.
 

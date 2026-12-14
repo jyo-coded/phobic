@@ -374,7 +374,7 @@ impl Policy {
     fn read(&self, p: &Path) -> Decision {
         let p = normalize(&self.workspace, p);
         if let Some(what) = self.secret_path(&p) {
-            return d(Verdict::Deny, "secret-path", format!("This file holds {what}. The agent never reads it."));
+            return d(Verdict::Deny, "secret-path", format!("This file holds {what}. PHOBIC never reads it."));
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let env_file = name == ".env" || name.starts_with(".env.");
@@ -396,7 +396,7 @@ impl Policy {
     fn write(&self, p: &Path, content: &str) -> Decision {
         let p = normalize(&self.workspace, p);
         if inside(&p, &self.app_home) {
-            return d(Verdict::Deny, "app-write", "The agent may not change the app's own settings, models or logs.");
+            return d(Verdict::Deny, "app-write", "PHOBIC may not change the app's own settings, models or logs.");
         }
         if let Some(what) = self.secret_path(&p) {
             return d(Verdict::Deny, "secret-path", format!("This location holds {what}."));
@@ -476,7 +476,7 @@ impl Policy {
             (r"schtasks\s+/create|register-scheduledtask|new-scheduledtask|\bsc(\.exe)?\s+create|new-service|currentversion\\\\run|currentversion\\run|\bcrontab\s+[^|;&\n]*(-e|-r|-$|-\s|\.|/)|\bsystemctl\s+(--\w+\s+)*enable|\blaunchctl\s+(load|bootstrap|enable)", "persistence", "This makes a program start automatically in the background."),
             (r"\breg(\.exe)?\s+(add|delete|import)\s+hklm|reg(\.exe)?\s+save\s+hklm", "registry", "This changes machine-wide registry settings."),
             (r"mimikatz|lsass|cmdkey\s+/list|vaultcmd|procdump", "credential-theft", "This is a credential-dumping technique."),
-            (r"llama-server", "engine", "The agent may not control the model engine."),
+            (r"llama-server", "engine", "PHOBIC may not control the model engine."),
         ];
         for (pat, rule, why) in deny {
             if Regex::new(pat).unwrap().is_match(&c) {
@@ -488,7 +488,7 @@ impl Policy {
         }
         let app = key(&self.app_home);
         if !app.is_empty() && c.replace('\\', "/").contains(&app) {
-            return d(Verdict::Deny, "app-folder", "The agent may not touch the app's own folder.");
+            return d(Verdict::Deny, "app-folder", "PHOBIC may not touch the app's own folder.");
         }
         if let Some(what) = find_secret(cmd) {
             return d(Verdict::Deny, "secret-in-command", format!("The command contains {what}; it could be sent somewhere."));

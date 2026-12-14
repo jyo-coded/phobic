@@ -13,6 +13,8 @@ Early-stage project: expect rough edges, and read the [known limits](#known-limi
 
 ![The desktop app](docs/images/desktop.png)
 
+![The command line in Windows Terminal](docs/images/terminal.png)
+
 ## Install it: the command line, the desktop app, or both
 
 Download what you want from [Releases](https://github.com/jyo-coded/phobic/releases). Each package is complete without the other:
@@ -35,7 +37,7 @@ To make them yourself (see [Build](#build) for what that needs), run `.\scripts\
 | What | How |
 |---|---|
 | Desktop app | `dist\phobic-desktop.exe` |
-| Demo | `.\scripts\demo.ps1 -Run` opens a fresh copy of a small broken project and gives the agent the task |
+| Demo | `.\scripts\demo.ps1 -Run` opens a fresh copy of a small broken project and gives PHOBIC the task |
 | Command line | `dist\phobic.exe` in any project folder. An interactive interface with the same features, settings, sessions and loaded model as the app: [docs/cli.md](docs/cli.md). |
 | Start fresh | Delete `dist\home\settings.json` to walk through the first-start setup again |
 
@@ -68,16 +70,16 @@ An optional package of 130 KB. Install it under **Settings → Look and motion**
 - **A hunter's eye.** Half-shut lids, a slit, an iris that burns. It reads your request, follows the answer as it is written, looks at the step that runs, goes wide when a question waits for you and turns red for a moment when something is refused.
 - **Its colour is the refusal switch:** hazel green while refusals are on, amber when they are off, red-orange when they are off and stronger, grey when nothing is known (no model yet, or one in another engine). It shows what really happens, not what a button says, and it is the same in the terminal. Words say it as well, so nothing depends on seeing colours.
 - **Put it where you like.** Drag it anywhere in the window, pull its corner to resize it, double-click to send it back, or right-click for a menu. The settings do the same with the keyboard. It stays behind the text and steps back where words lie over it.
-- **A line to your pointer,** and the iris goes with it wherever you move. When the mouse rests for three seconds, the eye looks straight at you until it moves again. While the agent works it looks back at the work as soon as you rest, and the line grows faint. A readout on a thread above the eye shows where the pupil is, the last bytes that really came from the model, and how many in each tenth of a second. Nothing in it is made up.
+- **A line to your pointer,** and the iris goes with it wherever you move. When the mouse rests for three seconds, the eye looks straight at you until it moves again. While PHOBIC works it looks back at the work as soon as you rest, and the line grows faint. A readout on a thread above the eye shows where the pupil is, the last bytes that really came from the model, and how many in each tenth of a second. Nothing in it is made up.
 - **Read it again:** the small eye under an answer goes through it with you. The words fly into the eye and come back glowing a few seconds later. You can scroll, select and copy meanwhile; the text itself is never touched. `Esc` stops it. The menu of a session does the same with the whole conversation.
 - **Characters in the message box** lie faintly behind your text and light up around the pointer or a finger.
 - **Every part has its own switch,** and one for low motion. Windows' own setting for less motion is respected.
 
-It never looks busy when the agent isn't, it takes no focus, and it is not a safety feature: questions and warnings look and work the same without it.
+It never looks busy when PHOBIC isn't, it takes no focus, and it is not a safety feature: questions and warnings look and work the same without it.
 
 ## Known limits
 
-- **Small models make mistakes.** On a 4 GB GPU the agent runs a 4B model. It fixes small, testable problems reliably. It can misread a request with several conditions, and tests don't catch what nobody tests.
+- **Small models make mistakes.** On a 4 GB GPU PHOBIC runs a 4B model. It fixes small, testable problems reliably. It can misread a request with several conditions, and tests don't catch what nobody tests.
 - **Sandbox, Windows:** name lookups and pings are answered by Windows itself for every account, so a little data could leave that way; the guard asks before commands that do either. Commands can read (not change) other projects you opened in the app.
 - **Reading with commands:** in every mode, commands such as `type` and `cat` may read files outside your project without a question, except for places that usually hold secrets. The file tools ask first. The enforced sandbox limits what a command can see.
 - **Encrypted traffic** is seen by site, not by content.

@@ -260,6 +260,9 @@ const SHIFT_TAB: &str = "\x1b[Z";
 fn a_session_from_start_to_end_and_again() {
     let lab = Lab::new(json!({}));
     let mut s = lab.start((110, 40), &[], &[]);
+    // the terminal is asked what it can do, and its answer comes as if it was typed: none of that may reach the prompt
+    s.until("what should it do?");
+    assert!(!s.text().contains(";22;") && !s.text().contains("[?"), "{}", s.text());
     s.until("what should it do?");
     s.send("LIST the files");
     s.until("── "); // the line that closes a turn

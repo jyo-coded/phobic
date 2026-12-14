@@ -52,6 +52,8 @@ pub struct Effects {
     /// Status line under the main frame
     pub line: bool,
     pub eye: bool,
+    /// In the terminal: the eye as a picture made of tiny letters, where the terminal can show one
+    pub picture: bool,
     /// Where you put the eye: how far from left and top, 0 to 1. None: where it finds room by itself
     pub place: Option<(f32, f32)>,
     /// Width of the eye in pixels
@@ -82,7 +84,7 @@ pub struct Effects {
 
 impl Default for Effects {
     fn default() -> Effects {
-        Effects { on: false, theme: true, scheme: String::new(), line: true, eye: true, place: None, width: 220, scan: true, track: true, idle: true, rise: true, pointer: true, gauge: true, replay: true, reveal: true, zap: true, field: true, calm: false }
+        Effects { on: false, theme: true, scheme: String::new(), line: true, eye: true, picture: true, place: None, width: 220, scan: true, track: true, idle: true, rise: true, pointer: true, gauge: true, replay: true, reveal: true, zap: true, field: true, calm: false }
     }
 }
 

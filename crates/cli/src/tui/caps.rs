@@ -2,6 +2,8 @@
 
 use std::io::IsTerminal;
 
+use crossterm::event::Event;
+
 use super::style::Depth;
 
 #[derive(Clone, Copy, Debug)]
@@ -66,9 +68,71 @@ fn decide(wish: Wish, out: bool, input: bool, ansi: bool, var: impl Fn(&str) -> 
     Caps { depth, unicode: utf8 && !wish.ascii && phobic_core::paths::var("ASCII").is_none(), motion: live && !wish.still && !still && var("CI").is_none() && phobic_core::paths::var("NO_MOTION").is_none(), live }
 }
 
+/// Asks the terminal whether it can show pictures between lines of text (Sixel), and how many points of one a character
+/// is large. Also returns what you typed meanwhile. Needs raw mode, and nobody else may read keys yet.
+#[cfg(windows)]
+pub fn pictures() -> (Option<(u16, u16)>, Vec<Event>) {
+    use crossterm::event::{self, KeyCode, KeyEventKind};
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let mut o = std::io::stdout();
+    let waiting = |t: Duration| event::poll(t).unwrap_or(false);
+    // every terminal answers the second question, so the wait ends with it
+    if o.write_all(b"\x1b[16t\x1b[c").and_then(|_| o.flush()).is_err() {
+        return (None, vec![]);
+    }
+    let (mut said, mut other, mut within, end) = (String::new(), vec![], false, Instant::now() + Duration::from_millis(400));
+    while !said.ends_with('c') && waiting(end.saturating_duration_since(Instant::now())) {
+        let Ok(e) = event::read() else { break };
+        match &e {
+            Event::Key(k) if k.kind == KeyEventKind::Release => {}
+            Event::Key(k) if k.code == KeyCode::Esc => {}
+            // an answer comes as if it was typed, but without its first character: a Windows console has no key for it
+            Event::Key(k) if k.code == KeyCode::Char('[') => {
+                said.push_str("\x1b[");
+                within = true;
+            }
+            Event::Key(k) if within => {
+                if let KeyCode::Char(c) = k.code {
+                    said.push(c);
+                    within = !c.is_ascii_alphabetic();
+                }
+            }
+            _ => other.push(e),
+        }
+    }
+    (understood(&said), other)
+}
+/// Other systems' terminals answer through another way that isn't read yet: there the eye is made of text.
+#[cfg(not(windows))]
+pub fn pictures() -> (Option<(u16, u16)>, Vec<Event>) {
+    (None, vec![])
+}
+
+/// `ESC [ ? 61 ; 4 ; … c`: the 4 stands for Sixel. `ESC [ 6 ; height ; width t`: the size of a character.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn understood(said: &str) -> Option<(u16, u16)> {
+    let mut parts = said.split("\x1b[");
+    let can = parts.clone().any(|p| p.strip_prefix('?').and_then(|p| p.strip_suffix('c')).is_some_and(|p| p.split(';').skip(1).any(|n| n == "4")));
+    let cell = parts.find_map(|p| {
+        let mut n = p.strip_suffix('t')?.split(';').map(|n| n.parse::<u16>().unwrap_or(0));
+        (n.next() == Some(6)).then(|| (n.next(), n.next()))
+    });
+    let (h, w) = match cell { Some((Some(h), Some(w))) if (8..=64).contains(&h) && (4..=40).contains(&w) => (h, w), _ => (20, 10) };
+    can.then_some((w, h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_only_where_the_terminal_says_so() {
+        assert_eq!(understood("\x1b[6;20;10t\x1b[?61;4;6;7;14;21;22;23;24;28;32;42;52c"), Some((10, 20)), "Windows Terminal");
+        assert_eq!(understood("\x1b[?61;4;6c"), Some((10, 20)), "the size that Sixel was made for");
+        assert_eq!(understood("\x1b[6;20;10t\x1b[?61;6;7;14;21;22;42c"), None);
+        assert_eq!((understood("\x1b[?4c"), understood(""), understood("\x1b")), (None, None, None));
+    }
 
     #[test]
     fn respects_what_you_and_the_terminal_say() {

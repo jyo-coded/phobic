@@ -319,7 +319,7 @@ pub fn policy(look: &Look) -> Vec<Line> {
     if held {
         out.extend(layer(true, "The system holds the commands", "They run as another account: it can't open your personal folder, can only change the project, and has no network except through the guard."));
     } else {
-        let why = if sb.enforced { "The sandbox is set up but switched off: /sandbox on" } else if sb.supported { "Until it is set up, a program the agent starts could ignore the guard: /sandbox setup" } else { "This system has no sandbox here yet." };
+        let why = if sb.enforced { "The sandbox is set up but switched off: /sandbox on" } else if sb.supported { "Until it is set up, a program PHOBIC starts could ignore the guard: /sandbox setup" } else { "This system has no sandbox here yet." };
         out.extend(layer(false, "Commands are checked, but not held", why));
     }
     out.extend(layer(true, "Connections go through one door", if s.hold_connections { "Every connection waits for your yes." } else { "Package registries and code hosts are open. Any other site asks the first time. Private addresses stay closed." }));

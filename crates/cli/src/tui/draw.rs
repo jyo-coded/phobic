@@ -99,6 +99,15 @@ impl Reader {
     }
 }
 
+/// Where a picture of the eye goes in the lines that are about to be shown
+pub struct Hang {
+    pub row: usize,
+    pub col: usize,
+    pub pose: Pose,
+    /// The large one of the beginning
+    pub big: bool,
+}
+
 impl App {
     pub fn tone(&self) -> Ink {
         match self.mind.tone {
@@ -158,17 +167,27 @@ impl App {
     }
 
     /// The beginning: a large eye gathers out of loose characters and opens, and the name falls into place.
-    fn opening(&self, since: Duration) -> Vec<Line> {
+    fn opening(&mut self, since: Duration) -> Vec<Line> {
         let t = since.as_secs_f32() / INTRO.as_secs_f32();
         let ease = |a: f32, b: f32| { let x = ((t - a) / (b - a)).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
         let cols = (self.screen.width * 11 / 20).clamp(34, 58).min((self.screen.height.saturating_sub(7)) * 36 / 10);
-        let big = Eye::new(cols, true, &format!("{}{}", since.as_millis() / 90 % 7, include_str!("eye.rs")));
+        // its letters are still restless
+        let shake = since.as_millis() / 90;
+        if self.big.as_ref().is_none_or(|(n, e)| *n != shake || e.cols != cols) {
+            self.big = Some((shake, Eye::best(cols, true, &include_str!("eye.rs")[(shake % 7) as usize..], self.cell())));
+        }
         let open = ease(0.28, 0.5) * 0.66;
         let blink = if (0.8..0.88).contains(&t) { 0.1 } else { 1.0 };
         let look_at = if t < 0.6 { -0.55 * ease(0.42, 0.52) } else { -0.55 + 0.55 * ease(0.6, 0.72) };
         let p = Pose { here: ease(0.0, 0.34), lid: open * blink, open, x: look_at, y: 0.05, pupil: 0.5 - 0.36 * ease(0.3, 0.62), fire: 0.6 + 0.7 * ease(0.3, 0.6), spin: t * 1.5, green: self.mind.pose.green, grey: self.mind.pose.grey, tint: self.mind.pose.tint };
         let mut out = vec![Line::new()];
-        out.extend(big.draw(&p, self.tone(), &self.look, self.caps.depth).into_iter().map(|l| Line::of("  ", Style::default()).join(l)));
+        let (tone, big) = (self.tone(), &self.big.as_ref().expect("just made").1);
+        if big.fine.is_some() {
+            self.hang = Some(Hang { row: 1, col: 2, pose: p, big: true });
+            out.extend((0..big.rows).map(|_| Line::of(" ".repeat(cols + 2), Style::default())));
+        } else {
+            out.extend(big.draw(&p, tone, &self.look, self.caps.depth).into_iter().map(|l| Line::of("  ", Style::default()).join(l)));
+        }
         let settled = ease(0.35, 0.95);
         for l in self.banner() {
             let n = l.width().max(1);
@@ -192,7 +211,13 @@ impl App {
         out
     }
 
+    /// The size of a character in points, if the eye is to be a picture here
+    pub fn cell(&self) -> Option<(u16, u16)> {
+        self.pictures.filter(|_| self.settings.effects.picture)
+    }
+
     pub fn live(&mut self) -> (Vec<Line>, Option<(usize, usize)>) {
+        self.hang = None;
         if let Some(i) = self.intro {
             return (self.opening(i.elapsed()), None);
         }
@@ -214,6 +239,9 @@ impl App {
         if top.is_empty() && low.len() + mid.len() < height {
             top.push(Line::new()); // some air between what was said and what is
         }
+        if big && self.eye.fine.is_some() {
+            self.hang = Some(Hang { row: top.len(), col: 1, pose: self.mind.pose, big: false });
+        }
         top.extend(mid);
         if let Some((r, _)) = &mut cursor {
             *r += top.len();
@@ -221,6 +249,13 @@ impl App {
         top.extend(low);
         if let Some(z) = self.zap {
             self.sweep(&mut top, z.elapsed());
+            if let Some(h) = &self.hang {
+                // not through the picture: letters would cut holes into it
+                let wide = h.col + self.eye.cols;
+                for l in top.iter_mut().skip(h.row).take(self.eye.rows) {
+                    *l = Line::of(" ".repeat(wide), Style::default()).join(l.skip(wide));
+                }
+            }
         }
         (top, cursor)
     }
@@ -350,7 +385,7 @@ impl App {
     /// The eye, and beside it what is going on in words and figures. Every number is the core's, or counted from what it sent.
     fn stage(&self, w: usize) -> Vec<Line> {
         let look = self.look;
-        let pic = self.eye.draw(&self.mind.pose, self.tone(), &look, self.caps.depth);
+        let pic = if self.eye.fine.is_some() { vec![Line::of(" ".repeat(self.eye.cols), Style::default()); self.eye.rows] } else { self.eye.draw(&self.mind.pose, self.tone(), &look, self.caps.depth) };
         let room = w.saturating_sub(self.eye.cols + 4);
         let mut side: Vec<Line> = vec![];
         let (_, words) = self.mind.mood.words();
@@ -549,7 +584,7 @@ impl App {
             let on = i == q.at;
             out.push(bar().add(if on { "› " } else { "  " }, look.s(look.accent).bold()).add(format!("{words:<40}"), if on { look.strong() } else { look.quiet() }).add(key.to_string(), look.dim()).cut(w));
         }
-        out.push(bar().add("Enter choose · Esc no · Ctrl+C stop the agent", look.dim()).cut(w));
+        out.push(bar().add("Enter choose · Esc no · Ctrl+C stop PHOBIC", look.dim()).cut(w));
         (out, None)
     }
 }

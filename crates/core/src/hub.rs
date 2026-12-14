@@ -806,7 +806,7 @@ impl Hub {
     /// Condenses the conversation now, to make room or to leave an old topic behind.
     pub async fn condense(&self, id: &str) -> Result<()> {
         let live = self.live(id).await?;
-        let _turn = self.0.turn.try_lock().ok().context("Wait until the agent has finished.")?;
+        let _turn = self.0.turn.try_lock().ok().context("Wait until PHOBIC has finished.")?;
         let used = {
             let mut slot = live.agent.lock().await;
             let a = slot.as_mut().context("Nothing to condense: the model has not read this conversation yet.")?;
@@ -814,7 +814,7 @@ impl Hub {
             self.0.store.save_prompt(id, &a.messages)?;
             a.messages.iter().map(|m| m.to_string().len()).sum::<usize>() / 3 + 650
         };
-        self.add(&live, ItemBody::Notice { level: Level::Info, text: "Condensed. The agent keeps a short record of what happened so far.".into(), offer: None });
+        self.add(&live, ItemBody::Notice { level: Level::Info, text: "Condensed. PHOBIC keeps a short record of what happened so far.".into(), offer: None });
         self.update_session(id, |m| m.context_used = used as u32).await?;
         Ok(())
     }
@@ -1043,7 +1043,7 @@ impl Hub {
     pub async fn undo(&self, id: &str, paths: Option<Vec<String>>, undo: bool, force: bool) -> Result<UndoResult> {
         let live = self.live(id).await?;
         if *live.state.lock().unwrap() != RunState::Idle {
-            bail!("Wait until the agent has finished, or stop it.");
+            bail!("Wait until PHOBIC has finished, or stop it.");
         }
         let some: Vec<_> = self.0.store.changes(id)?.into_iter().filter(|c| paths.as_ref().is_none_or(|p| p.contains(&c.path))).collect();
         let r = live.files.restore(&some, undo, force)?;

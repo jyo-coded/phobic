@@ -162,7 +162,7 @@ pub async fn command(name: &str, args: &[String], out: Out) -> Result<()> {
             ("", _) => out.print(&report::settings(&look)),
             (key, "") => out.print(&report::setting(key, &look).with_context(|| format!("There is no setting called {key}."))?),
             (key, value) => {
-                if key == "sandbox" && matches!(value, "off" | "no" | "false") && !yes && !out.yes("A program the agent starts could then ignore the guard, or change files outside your project. Switch it off?", false) {
+                if key == "sandbox" && matches!(value, "off" | "no" | "false") && !yes && !out.yes("A program PHOBIC starts could then ignore the guard, or change files outside your project. Switch it off?", false) {
                     bail!("Nothing was changed. --yes does it without a question.");
                 }
                 set(out, key, value)?
@@ -434,8 +434,8 @@ async fn hold(what: &str, rest: &str, yes: bool, out: Out) -> Result<()> {
     match what {
         "setup" => {
             out.print(&[
-                head("Let the system hold the agent's commands", &look),
-                Line::of("  - two local accounts that only run the agent's commands, hidden from the sign-in screen", look.quiet()),
+                head("Let the system hold PHOBIC's commands", &look),
+                Line::of("  - two local accounts that only run PHOBIC's commands, hidden from the sign-in screen", look.quiet()),
                 Line::of("  - firewall rules that cut them off from the network, except through the guard", look.quiet()),
                 Line::of("  - they may read the developer tools on your PATH, and nothing else in your profile", look.quiet()),
             ]);
@@ -466,7 +466,7 @@ async fn hold(what: &str, rest: &str, yes: bool, out: Out) -> Result<()> {
         }
         "on" => set(out, "sandbox", "on")?,
         "off" => {
-            if !yes && !out.yes("A program the agent starts could then ignore the guard, or change files outside your project. Switch it off?", false) {
+            if !yes && !out.yes("A program PHOBIC starts could then ignore the guard, or change files outside your project. Switch it off?", false) {
                 bail!("Nothing was changed.");
             }
             set(out, "sandbox", "off")?

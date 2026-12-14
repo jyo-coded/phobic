@@ -156,7 +156,7 @@ fn warn(a: &mut App, text: &str) {
 
 pub fn new(a: &mut App) {
     if a.busy() {
-        return a.toast("Stop the agent first (Esc).");
+        return a.toast("Stop PHOBIC first (Esc).");
     }
     (a.session, a.mode, a.permission) = (None, Mode::Original, a.settings.permission);
     (a.last_output, a.last_answer, a.echo, a.speed) = (None, String::new(), String::new(), 0.0);
@@ -175,7 +175,7 @@ fn sweep(a: &mut App) {
 /// Continues a session: what was said is printed again, and then `message` is sent.
 pub fn open_session(a: &mut App, id: String, message: Option<String>) {
     if a.busy() {
-        return a.toast("Stop the agent first (Esc).");
+        return a.toast("Stop PHOBIC first (Esc).");
     }
     a.with_hub(move |a, hub| {
         a.attempt(async move { hub.view(&id).await }, move |a, v| {
@@ -360,7 +360,7 @@ fn project(a: &mut App, args: &str) {
             };
             let check = a.session.as_ref().and_then(|s| s.check.clone());
             let shown = if p.settings.check_command.is_empty() { check.map(|c| format!("{c} (detected)")).unwrap_or_else(|| "none detected".into()) } else { p.settings.check_command.clone() };
-            let mut rows = vec![Row::head(&format!("{}  {}", p.name, view::path(&p.path))), Row::new("check", "Check command").value(shown).about("run before the agent says it is done"), Row::new("local", "Reach programs on this computer").value(if p.settings.allow_local { "on" } else { "off" }).about("servers, databases: for this project's commands"), Row::head("Other folders")];
+            let mut rows = vec![Row::head(&format!("{}  {}", p.name, view::path(&p.path))), Row::new("check", "Check command").value(shown).about("run before PHOBIC says it is done"), Row::new("local", "Reach programs on this computer").value(if p.settings.allow_local { "on" } else { "off" }).about("servers, databases: for this project's commands"), Row::head("Other folders")];
             rows.extend(list.into_iter().filter(|x| x.id != p.id && x.exists).map(|x| Row::new(x.path.clone(), x.name.clone()).about(view::path(&x.path))));
             let local = p.settings.allow_local;
             a.menu = Some(Menu::new("Project", rows, move |a, r, press| {
@@ -383,7 +383,7 @@ fn project(a: &mut App, args: &str) {
 }
 fn go_to(a: &mut App, folder: &str) {
     if a.busy() {
-        return a.toast("Stop the agent first (Esc).");
+        return a.toast("Stop PHOBIC first (Esc).");
     }
     let dir = a.dir.join(folder.trim().trim_matches('"'));
     match std::fs::canonicalize(&dir) {
@@ -802,7 +802,7 @@ fn model(a: &mut App, args: &str) {
 /// Uses another model. Says first what it will take.
 fn choose(a: &mut App, id: String) {
     if a.busy() {
-        return a.toast("Stop the agent first (Esc).");
+        return a.toast("Stop PHOBIC first (Esc).");
     }
     let context = a.settings.context;
     let get = async move {
@@ -1067,7 +1067,7 @@ fn files_of(a: &mut App, repo: String, license: String, altered: bool) {
 /// The abliteration file behind the switch: `/abl` alone shows what can be done, with words it goes there directly.
 fn abl(a: &mut App, words: &str) {
     if a.busy() {
-        return a.toast("Stop the agent first (Esc).");
+        return a.toast("Stop PHOBIC first (Esc).");
     }
     if !free(a) {
         return;
@@ -1338,13 +1338,13 @@ fn compare(a: &mut App, question: &str) {
 
 fn engine(a: &mut App, args: &str) {
     if a.busy() {
-        return a.toast("Stop the agent first (Esc).");
+        return a.toast("Stop PHOBIC first (Esc).");
     }
     let (first, rest) = args.split_once(' ').unwrap_or((args, ""));
     match first {
         "" => {
             let s = &a.settings;
-            let about = vec![Line::of("  Already running Colibri, LM Studio, Ollama or another server with an OpenAI-compatible address? The agent can use it.", a.look.quiet()), Line::of("  Only addresses on this computer, so your code stays here. The refusal switch needs the built-in engine.", a.look.dim())];
+            let about = vec![Line::of("  Already running Colibri, LM Studio, Ollama or another server with an OpenAI-compatible address? PHOBIC can use it.", a.look.quiet()), Line::of("  Only addresses on this computer, so your code stays here. The refusal switch needs the built-in engine.", a.look.dim())];
             a.form = Some(Form::new("Address of the engine", &s.engine_url, "http://127.0.0.1:1234   empty: the built-in engine", |a, t| engine(a, if t.is_empty() { "built-in" } else { &t })).about(about));
         }
         "built-in" | "builtin" | "off" | "none" => connect(a, String::new(), String::new()),
@@ -1422,7 +1422,7 @@ fn hold(a: &mut App, args: &str) {
         "on" | "off" if !st.enforced && args == "on" => warn(a, "The sandbox is not set up yet: /sandbox setup"),
         "on" => put(a, "sandbox", "on"),
         "off" => {
-            let about = vec![Line::of("  A program the agent starts could then ignore the guard's network checks, or change files outside your project.", a.look.s(a.look.need))];
+            let about = vec![Line::of("  A program PHOBIC starts could then ignore the guard's network checks, or change files outside your project.", a.look.s(a.look.need))];
             a.confirm("Run commands without the sandbox?", about, "Yes, switch it off", |a| put(a, "sandbox", "off"));
         }
         "test" => {
@@ -1442,11 +1442,11 @@ fn hold(a: &mut App, args: &str) {
         "setup" | "remove" if !st.supported => warn(a, "This system has no sandbox here yet."),
         "setup" => {
             let look = a.look;
-            let about = ["Two local accounts that only run the agent's commands, hidden from the sign-in screen.", "Firewall rules that cut them off from the network, except through the guard.", "They may read the developer tools on your PATH, and nothing else in your profile.", "Windows asks for admin rights once. /sandbox remove takes everything back."].map(|t| Line::of(format!("  {t}"), look.quiet())).to_vec();
-            a.confirm("Let the system hold the agent's commands?", about, "Yes, set it up", |a| steps(a, "Setting up the sandbox", || sandbox::setup(false)));
+            let about = ["Two local accounts that only run PHOBIC's commands, hidden from the sign-in screen.", "Firewall rules that cut them off from the network, except through the guard.", "They may read the developer tools on your PATH, and nothing else in your profile.", "Windows asks for admin rights once. /sandbox remove takes everything back."].map(|t| Line::of(format!("  {t}"), look.quiet())).to_vec();
+            a.confirm("Let the system hold PHOBIC's commands?", about, "Yes, set it up", |a| steps(a, "Setting up the sandbox", || sandbox::setup(false)));
         }
         "remove" => {
-            let about = vec![Line::of("  Its accounts, the network filters and every permission it was given are deleted. The agent asks more often afterwards.", a.look.quiet())];
+            let about = vec![Line::of("  Its accounts, the network filters and every permission it was given are deleted. PHOBIC asks more often afterwards.", a.look.quiet())];
             a.confirm("Remove the sandbox?", about, "Yes, remove it", |a| steps(a, "Removing the sandbox", sandbox::remove));
         }
         _ => {

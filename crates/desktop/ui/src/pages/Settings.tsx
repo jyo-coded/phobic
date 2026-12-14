@@ -31,10 +31,10 @@ function General() {
   return (
     <>
       <Part name="Working">
-        <Setting name="New sessions" about="How much the agent may do without asking. You can change it in every session.">
+        <Setting name="New sessions" about="How much PHOBIC may do without asking. You can change it in every session.">
           <Choice label="New sessions" value={s().permission} onChange={(v) => void saveSettings({ permission: v })} options={permissions.map(([v, name]) => [v, name])} />
         </Setting>
-        <Setting name="Check before finishing" about="After changes the app runs the project's own tests. If something fails, the agent gets the result back and fixes it before it says it is done.">
+        <Setting name="Check before finishing" about="After changes the app runs the project's own tests. If something fails, PHOBIC gets the result back and fixes it before it says it is done.">
           <Toggle on={s().verify} label="Check before finishing" onChange={(v) => void saveSettings({ verify: v })} />
         </Setting>
       </Part>
@@ -68,7 +68,7 @@ function Engine() {
   };
   return (
     <>
-      <Part name="Another engine" about="Already running Colibri, LM Studio, Ollama or another server with an OpenAI-compatible address? The agent can use it. Only engines on this computer are accepted, so your code stays here. The refusal switch needs the built-in engine.">
+      <Part name="Another engine" about="Already running Colibri, LM Studio, Ollama or another server with an OpenAI-compatible address? PHOBIC can use it. Only engines on this computer are accepted, so your code stays here. The refusal switch needs the built-in engine.">
         <form class="set connect" onSubmit={(e) => { e.preventDefault(); if (changed()) void connect(); }}>
           <label>Address<input class="field mono" placeholder="http://127.0.0.1:1234" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} /></label>
           <label>Model<input class="field mono" placeholder="The first it offers" value={model()} onInput={(e) => setModel(e.currentTarget.value)} /></label>
@@ -96,7 +96,7 @@ const eyeSwitches: [Switch1, string, string][] = [
 ];
 const textSwitches: [Switch1, string, string][] = [
   ["theme", "Terminal look", "The colours above, one typeface for the whole window, and the prompt of a terminal."],
-  ["line", "Status line", "What the agent is doing right now, and its last step as a command."],
+  ["line", "Status line", "What PHOBIC is doing right now, and its last step as a command."],
   ["field", "Characters in the message box", "They lie faintly behind your text and light up around the pointer or your finger."],
   ["reveal", "Words settle in", "New words appear out of loose characters. The text is there from the start."],
   ["replay", "Words vanish when read again", "With “Read it again” the words go as the eye passes, and come back a few seconds later."],
@@ -136,7 +136,7 @@ function Look() {
       <Show when={pack()}>
         {(p) => (
           <>
-            <Part name="Eye and terminal look" about="An optional package: a companion drawn from the characters it reads, 28 themes, and a terminal look. It shows what the agent is really doing, and it protects nothing: that is the guard's work, with or without it.">
+            <Part name="Eye and terminal look" about="An optional package: a companion drawn from the characters it reads, 28 themes, and a terminal look. It shows what PHOBIC is really doing, and it protects nothing: that is the guard's work, with or without it.">
               <Show when={p().installed} fallback={
                 <Setting name="Not installed" about={`${Math.round(p().size / 1024)} KB, comes with the app. You can remove it at any time.`}>
                   <button class="btn main" disabled={busy()} onClick={install}><Show when={busy()}><Pulse /></Show>Install</button>

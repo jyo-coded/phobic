@@ -137,8 +137,8 @@ function Sandbox(p: { next: () => void }) {
   };
   return (
     <div class="step">
-      <h1>Let Windows hold the agent's commands</h1>
-      <p class="lead">Agents run programs. With this, those programs run as a separate Windows account that can't open your personal files, can only change the project you are working on, and can't reach the internet behind your back. It also means far fewer questions while you work.</p>
+      <h1>Let Windows hold PHOBIC's commands</h1>
+      <p class="lead">PHOBIC runs programs. With this, those programs run as a separate Windows account that can't open your personal files, can only change the project you are working on, and can't reach the internet behind your back. It also means far fewer questions while you work.</p>
       <p class="lead">Windows asks for admin rights once, to create the account and its network rules. You can remove everything again under Protection.</p>
       <div class="next">
         <Show when={!busy()} fallback={<><Pulse /><span class="dim">Answer Windows' question, then this takes about a minute.</span></>}>
@@ -153,7 +153,7 @@ function Project(p: { done: () => void }) {
   return (
     <div class="step">
       <h1>Ready. Open a project</h1>
-      <p class="lead">Choose a folder with code in it, or an empty one to start something new. The agent only works inside that folder.</p>
+      <p class="lead">Choose a folder with code in it, or an empty one to start something new. PHOBIC only works inside that folder.</p>
       <div class="next"><button class="btn main" onClick={async () => { await pickProject(); if (app.open) p.done(); }}><Icon name="folder-open" small />Choose a folder</button><button class="btn quiet" onClick={p.done}>Later</button></div>
     </div>
   );

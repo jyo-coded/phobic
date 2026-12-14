@@ -474,3 +474,16 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Decision:** Our own code is under the **Apache License 2.0**. It fits everything that is linked in (MIT, BSD, ISC, Zlib, Apache-2.0, unchanged MPL-2.0), includes a grant of patents, and says clearly that it doesn't give away the name. The project may still be sold, by the owner and by others.
 - **Considered:** MIT (shorter, but silent about patents and the name); GPL or AGPL (would force products built on it to be open, and D-011 wants to keep that choice free).
 - **Not in the repository:** the engine, models, test data, builds, everything in `.dev`, and personal data. The whole history was searched for keys, addresses and names before it was published.
+
+## D-039 · In the terminal, the eye is a picture where the terminal can show one
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Why:** A terminal's characters are a hundred times as large as those the desktop eye is made of, so the eye looked blocky there. The owner wanted small characters.
+- **Decision:**
+  - The painter of the desktop eye was written again in Rust (`fine.rs`), with the same shapes, light and colours. It draws with a cut-out of the same font, which is part of the program: nothing to download, nothing to install.
+  - The picture is sent as **Sixel**, an old and open format that Windows Terminal shows since version 1.22. The terminal is asked at the start whether it can, and how large a character is. Places as dark as the background stay open, so a transparent window stays transparent.
+  - It hangs in lines that leave room for it. Text beside it is written without touching it, and it is only sent when it changes: nothing at rest, about 20 times a second while it moves and 10 times beside an answer. Measured in the engine of Windows Terminal 1.25: 2.4 ms to paint, 6% of one core while the model writes (3% with the eye made of text), nothing at rest.
+  - Elsewhere the eye is made of text as before, but its lids are now fine lines of Braille dots instead of half blocks.
+- **Considered:** smaller text (a terminal has one size); only Braille or blocks (finer, but no letters, and those are what the eye is); Kitty's protocol (not in Windows Terminal).
+- **Open:** terminals on Linux and macOS that could show it aren't asked yet, because reading their answer is different there and was not tested.

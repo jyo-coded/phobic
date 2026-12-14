@@ -36,7 +36,7 @@ const fn d(key: &'static str, path: &'static str, name: &'static str, about: &'s
 use Kind::*;
 
 pub static ALL: &[Entry] = &[
-    e("permission", "/permission", "Working", "New sessions", "How much the agent may do without asking. Every session can have its own", Choice(&[("auto", "Work freely"), ("ask", "Ask first"), ("plan", "Plan only")])),
+    e("permission", "/permission", "Working", "New sessions", "How much PHOBIC may do without asking. Every session can have its own", Choice(&[("auto", "Work freely"), ("ask", "Ask first"), ("plan", "Plan only")])),
     e("verify", "/verify", "Working", "Check before finishing", "Runs the project's own tests after changes, and fixes what fails before it says it is done", Switch),
     e("purpose", "/purpose", "Working", "Mostly used for", "Decides which models are recommended", Choice(&[("coding", "Writing and fixing code"), ("security", "Security research, CTFs, reverse engineering"), ("general", "General questions and everyday tasks"), ("writing", "Writing and documentation")])),
     e("model", "/model", "Computer", "Model", "The one that answers", Elsewhere("/model")),
@@ -49,8 +49,9 @@ pub static ALL: &[Entry] = &[
     e("hold", "/hold_connections", "Protection", "Hold every connection", "Nothing leaves without your yes, not even to sites that are normally open", Switch),
     e("allowed", "/allowed_hosts", "Protection", "Sites always allowed", "Your own rules, on top of the built-in ones", Elsewhere("/proxy allow <site>")),
     e("blocked", "/blocked_hosts", "Protection", "Sites always blocked", "Your own rules, on top of the built-in ones", Elsewhere("/proxy block <site>")),
-    e("eye", "/effects/eye", "Eye and look", "Show the eye", "The agent's companion. It shows what is really going on, and protects nothing", Switch),
+    e("eye", "/effects/eye", "Eye and look", "Show the eye", "PHOBIC's companion. It shows what is really going on, and protects nothing", Switch),
     e("eye-size", "/effects/width", "Eye and look", "Size of the eye", "140 to 440, as in the desktop app: 30 to 52 columns here", Number(140, 440)),
+    e("fine-eye", "/effects/picture", "Eye and look", "Finely drawn eye", "A picture made of tiny letters, in terminals that can show one (Windows Terminal). Off: made of text", Switch),
     e("blink", "/effects/idle", "Eye and look", "A life of its own", "It blinks, looks at what you type, then at you, and dozes off", Switch),
     e("scan", "/effects/scan", "Eye and look", "Reads your request", "It goes through your words when they arrive", Switch),
     e("track", "/effects/track", "Eye and look", "Follows the work", "It follows the answer and the running step", Switch),

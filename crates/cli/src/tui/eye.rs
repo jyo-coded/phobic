@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use phobic_core::refusals::Stance;
 use serde_json::Value;
 
+use super::fine::Fine;
 use super::style::{Depth, Ink, Line, Style};
 use super::themes::{mix, Look, Rgb};
 
@@ -92,25 +93,25 @@ impl Colour {
     }
 }
 
-fn clamp(v: f32) -> f32 {
+pub(super) fn clamp(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
-fn step(a: f32, b: f32, v: f32) -> f32 {
+pub(super) fn step(a: f32, b: f32, v: f32) -> f32 {
     let t = clamp((v - a) / (b - a));
     t * t * (3.0 - 2.0 * t)
 }
 /// Smooth random values around a circle: the fibres of the iris, the strokes of the brow
-fn fibres(n: usize, seed: f32, turns: f32) -> f32 {
+pub(super) fn fibres(n: usize, seed: f32, turns: f32) -> f32 {
     let v = |i: usize| (((i % n + 1) as f32 * 91.7 + seed).sin() * 43758.5).abs().fract();
     let t = turns.rem_euclid(1.0) * n as f32;
     let (i, f) = (t as usize, t.fract());
     v(i) + (v(i + 1) - v(i)) * f * f * (3.0 - 2.0 * f)
 }
-fn grain(i: usize) -> f32 {
+pub(super) fn grain(i: usize) -> f32 {
     ((i as f32 * 12.9898 + 4.1).sin() * 43758.547).abs().fract()
 }
 /// The iris at `at`, from the edge of the pupil to the rim, with the colours of the moment
-fn burn(p: &Pose, light: bool, at: f32) -> [f32; 3] {
+pub(super) fn burn(p: &Pose, light: bool, at: f32) -> [f32; 3] {
     let parts = [1.0 - p.green - p.grey, p.green, p.grey];
     let mut out = [0.0; 3];
     for (stops, part) in COLOURS.irises.iter().zip(parts).filter(|(_, part)| *part > 0.0) {
@@ -128,17 +129,17 @@ fn stop(stops: &[(f32, Rgb)], at: f32) -> [f32; 3] {
 }
 
 /// The lids at `u`: -1 at the corner by the nose, 1 at the outer one, which sits higher
-fn slant(u: f32) -> f32 {
+pub(super) fn slant(u: f32) -> f32 {
     0.02 - 0.17 * u
 }
-fn bow(u: f32) -> f32 {
+pub(super) fn bow(u: f32) -> f32 {
     (1.0 - u * u).max(0.0)
 }
-fn upper(u: f32, l: f32) -> f32 {
+pub(super) fn upper(u: f32, l: f32) -> f32 {
     let k = bow(u);
     slant(u) + 0.05 * k - (0.56 * k.powf(0.7 + 0.16 * u) * (1.0 + 0.3 * u) * (1.0 - 0.18 * k) + 0.05 * k) * l
 }
-fn lower(u: f32, l: f32) -> f32 {
+pub(super) fn lower(u: f32, l: f32) -> f32 {
     let k = bow(u);
     slant(u) + 0.05 * k + (0.4 * k.powf(1.05) * (1.0 + 0.1 * u) - 0.05 * k) * (0.2 + l * 1.25).min(1.08) * (l * 5.0).min(1.0)
 }
@@ -158,6 +159,7 @@ pub struct Eye {
     source: Vec<char>,
     next: usize,
     fresh: Vec<char>,
+    pub fine: Option<Fine>,
 }
 
 /// Lines for a number of columns, with the brow above it and without
@@ -169,13 +171,22 @@ impl Eye {
     /// `brow`: with the strokes above it. Without, it takes fewer lines
     pub fn new(cols: usize, brow: bool, text: &str) -> Eye {
         let rows = tall(cols, brow);
-        let mut e = Eye { cols, rows, middle: if brow { 0.56 } else { 0.575 }, text: vec![vec![' '; cols]; rows], source: vec![], next: 0, fresh: vec![] };
+        let mut e = Eye { cols, rows, middle: if brow { 0.56 } else { 0.575 }, text: vec![vec![' '; cols]; rows], source: vec![], next: 0, fresh: vec![], fine: None };
         e.feed(text);
+        e
+    }
+    /// As a picture where the terminal shows one: `cell` is the size of a character in points of it.
+    pub fn best(cols: usize, brow: bool, text: &str, cell: Option<(u16, u16)>) -> Eye {
+        let mut e = Eye::new(cols, brow || cell.is_some(), text);
+        e.fine = cell.map(|cell| Fine::new(cols, e.rows, cell, text));
         e
     }
 
     /// The text it is made of from now on, shown at once.
     pub fn feed(&mut self, text: &str) {
+        if let Some(f) = &mut self.fine {
+            f.feed(text);
+        }
         self.source = solid(text).collect();
         if self.source.len() < 8 {
             self.source.extend("reading_the_code_so_you_do_not_have_to".chars());
@@ -187,6 +198,9 @@ impl Eye {
     }
     /// More text, just written: it comes in next, from below.
     pub fn push(&mut self, text: &str) {
+        if let Some(f) = &mut self.fine {
+            f.push(text);
+        }
         self.fresh.extend(solid(text));
         let keep = self.cols * self.rows * 2;
         if self.fresh.len() > keep {
@@ -194,11 +208,14 @@ impl Eye {
         }
     }
     pub fn waiting(&self) -> bool {
-        self.fresh.len() >= self.cols
+        self.fine.as_ref().map_or(self.fresh.len() >= self.cols, Fine::waiting)
     }
     /// Everything moves up by one line, and the next one comes in from below.
     pub fn rise(&mut self) {
-        let line: Vec<char> = if self.waiting() {
+        if let Some(f) = &mut self.fine {
+            f.rise();
+        }
+        let line: Vec<char> = if self.fresh.len() >= self.cols {
             let l: Vec<char> = self.fresh.drain(..self.cols).collect();
             self.source.extend(&l);
             let len = self.source.len();
@@ -307,7 +324,6 @@ impl Eye {
                 let mut line = Line::new();
                 for c in 0..cols {
                     let x = c as f32 + 0.5 - cx;
-                    let u = x / a;
                     let there = clamp((p.here * 1.3 - grain(r * cols + c)) / 0.3);
                     let (mut v, mut rgb, mut hole) = (0.0, [0.0; 3], 0);
                     for (dx, dy) in [(-0.25, 0.5), (0.25, 0.5), (-0.25, 1.5), (0.25, 1.5)] {
@@ -321,18 +337,25 @@ impl Eye {
                     if v > 0.0 {
                         rgb = rgb.map(|x| x / v);
                     }
-                    // the edges of the lids: the upper one is the heaviest line of all
-                    let mut edge = None;
-                    if u.abs() <= 1.0 {
-                        let at = |y: f32| (y * a + cy) / TALL;
-                        let (t, b) = (at(upper(u, lid)), at(lower(u, lid)));
-                        if b.floor() as i32 == r as i32 && b - t > 0.45 {
-                            edge = Some((if b.fract() < 0.34 { '‾' } else if b.fract() < 0.67 { '─' } else { '_' }, 0.5));
+                    // the edges of the lids, as fine lines of dots, eight in a character: the upper one is the brightest of all
+                    let (mut dots, mut bright) = (0u32, 0.0f32);
+                    for (i, bits) in [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]].into_iter().enumerate() {
+                        let u = (c as f32 + 0.25 + 0.5 * i as f32 - cx) / a;
+                        if u.abs() > 1.0 {
+                            continue;
                         }
-                        if t.floor() as i32 == r as i32 {
-                            edge = Some((if u.abs() > 0.93 { '─' } else if t.fract() < 0.5 { '▀' } else { '▄' }, 0.95 - 0.25 * u.abs()));
+                        let at = |y: f32| (y * a + cy) / TALL - r as f32;
+                        let (t, b) = (at(upper(u, lid)), at(lower(u, lid)));
+                        for (k, bit) in bits.into_iter().enumerate() {
+                            let y = (k as f32 + 0.5) / 4.0;
+                            if (y - t).abs() < 0.13 + 0.1 * bow(u) {
+                                (dots, bright) = (dots | bit, bright.max(0.95 - 0.25 * u.abs()));
+                            } else if (y - b).abs() < 0.126 && b - t > 0.3 {
+                                (dots, bright) = (dots | bit, bright.max(0.55));
+                            }
                         }
                     }
+                    let edge = char::from_u32(0x2800 + dots).filter(|_| dots > 0).map(|g| (g, bright));
                     let v = v * there;
                     match edge.filter(|_| there > 0.5) {
                         Some((g, l)) => line.push(g.to_string(), if none { Style::default() } else { Style::new(shade(ink, l)) }),

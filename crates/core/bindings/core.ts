@@ -86,6 +86,10 @@ scheme: string,
  */
 line: boolean, eye: boolean, 
 /**
+ * In the terminal: the eye as a picture made of tiny letters, where the terminal can show one
+ */
+picture: boolean, 
+/**
  * Where you put the eye: how far from left and top, 0 to 1. None: where it finds room by itself
  */
 place: [number, number] | null, 

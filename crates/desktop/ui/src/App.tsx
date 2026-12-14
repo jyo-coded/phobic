@@ -103,7 +103,7 @@ function Hello() {
     <div class="scroll">
       <div class="column hello">
         <h1>{v().project.name}</h1>
-        <p>{isOff(v().meta) ? "Refusals are off for this session. " : altered() ? "This model came without its refusals. " : ""}{v().uncontained === null ? "The agent works in this folder only. You can undo everything it changes." : "The agent works in this folder and you can undo what it changes. Programs it starts are checked, but don't run in the sandbox yet."}</p>
+        <p>{isOff(v().meta) ? "Refusals are off for this session. " : altered() ? "This model came without its refusals. " : ""}{v().uncontained === null ? "PHOBIC works in this folder only. You can undo everything it changes." : "PHOBIC works in this folder and you can undo what it changes. Programs it starts are checked, but don't run in the sandbox yet."}</p>
         <div class="ideas"><For each={ideas}>{([icon, label, text]) => <button onClick={() => fill(text)}><Icon name={icon} />{label}</button>}</For></div>
       </div>
     </div>

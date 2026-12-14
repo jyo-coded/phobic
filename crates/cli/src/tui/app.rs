@@ -190,6 +190,12 @@ pub struct App {
 
     pub mind: Mind,
     pub eye: Eye,
+    /// The size of a character in points, if this terminal can show pictures
+    pub pictures: Option<(u16, u16)>,
+    /// The large eye of the beginning, and which of its texts it has
+    pub big: Option<(u128, Eye)>,
+    pub hang: Option<super::draw::Hang>,
+    painted: Instant,
     pub flow: Flow,
     pub start: Instant,
     pub intro: Option<Instant>,
@@ -311,6 +317,10 @@ impl App {
             waiting: vec![],
             mind: Mind::new(phobic_core::store::now_ms() as u32),
             eye: Eye::new(20, false, "…"),
+            pictures: None,
+            big: None,
+            hang: None,
+            painted: now - FRAME * 4,
             flow: Flow::default(),
             start: now,
             intro: None,
@@ -328,6 +338,13 @@ impl App {
             taskbar: std::env::var("WT_SESSION").is_ok(),
             settings,
         };
+        if caps.depth == super::style::Depth::True && caps.unicode && caps.live && phobic_core::paths::var("NO_PICTURES").is_none() {
+            let (cell, typed) = super::caps::pictures();
+            app.pictures = cell;
+            if !typed.is_empty() {
+                let _ = app.tx.send(Msg::Keys(typed));
+            }
+        }
         app.dress();
         let name = app.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         app.screen.title(&format!("{} · {name}", crate::brand::TITLE));
@@ -368,9 +385,10 @@ impl App {
         };
         // the range of the desktop app's size, in columns; a low window gets a smaller one
         let cols = (30 + fx.width.saturating_sub(140) as usize * 22 / 300).min(self.screen.width * 2 / 5).min(self.screen.height * 32 / 30).max(18);
-        if self.eye.cols != cols {
+        let cell = self.cell();
+        if self.eye.cols != cols || self.eye.fine.is_some() != cell.is_some() {
             let text = if self.last_answer.is_empty() { include_str!("app.rs").chars().skip(400).take(3000).collect() } else { self.last_answer.clone() };
-            self.eye = Eye::new(cols, false, &text);
+            self.eye = Eye::best(cols, false, &text, cell);
         }
         (self.mind.still, self.mind.lively, self.mind.scans) = (!self.moves(), fx.idle, fx.scan);
         self.dirty = true;
@@ -1229,12 +1247,24 @@ impl App {
         self.flow.slide(self.start.elapsed());
         let (live, cursor) = self.live();
         let above = std::mem::take(&mut self.above);
-        self.screen.frame(&above, live, cursor)?;
+        let (tone, ink, back, light) = (self.tone(), self.look.ink, self.look.back, self.look.light);
+        let picture = self.hang.take().and_then(|h| {
+            let eye = if h.big { &mut self.big.as_mut()?.1 } else { &mut self.eye };
+            let (rows, cols, f) = (eye.rows, eye.cols, eye.fine.as_mut()?);
+            // what you type shows at once, but the eye needn't be painted anew for every key, and less often beside an answer
+            if f.sixel.is_empty() || self.painted.elapsed() >= if self.state == RunState::Idle { FRAME * 3 / 2 } else { FRAME * 3 } {
+                let rgb = |i: super::style::Ink, or| if let super::style::Ink::Rgb(r, g, b) = i { [r, g, b] } else { or };
+                f.draw(&h.pose, rgb(tone, [214; 3]), rgb(ink, if light { [40; 3] } else { [214; 3] }), back, light);
+                self.painted = Instant::now();
+            }
+            Some(super::screen::Picture { row: h.row, col: h.col, rows, cols, id: f.id << 1 | h.big as u64, sixel: &f.sixel })
+        });
+        self.screen.frame(&above, live, cursor, picture)?;
         (self.drawn, self.dirty) = (Instant::now(), false);
 
         // when is the next picture worth it?
         let still = !self.moves();
-        let mut next = if wait <= 0.0 { 80.0 } else { wait.max(if still { 500.0 } else { 60.0 }) };
+        let mut next = if wait <= 0.0 { if self.eye.fine.is_some() && !self.busy() { 50.0 } else { 80.0 } } else { wait.max(if still { 500.0 } else { 60.0 }) };
         if !eye {
             next = next.max(1000.0);
         }
@@ -1282,7 +1312,7 @@ impl App {
         }
         let resume = self.session.as_ref().filter(|s| s.meta.turns > 0).map(|s| s.meta.title.clone());
         let above = std::mem::take(&mut self.above);
-        let _ = self.screen.frame(&above, vec![], None);
+        let _ = self.screen.frame(&above, vec![], None, None);
         self.screen.close();
         if let Some(title) = resume {
             println!("{} -c   continues “{}”", crate::brand::COMMAND, view::flat(&title, 60));

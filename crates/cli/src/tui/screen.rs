@@ -10,11 +10,24 @@ use crossterm::{cursor, event, execute, terminal};
 use super::caps::Caps;
 use super::style::{self, Line};
 
+/// A picture between the lines of the live area. The lines leave its place empty.
+pub struct Picture<'a> {
+    pub row: usize,
+    pub col: usize,
+    pub rows: usize,
+    pub cols: usize,
+    /// Another number, another picture
+    pub id: u64,
+    pub sixel: &'a str,
+}
+
 pub struct Screen {
     pub caps: Caps,
     pub width: usize,
     pub height: usize,
     shown: Vec<Line>,
+    /// The picture that is there: line, column, lines, columns, which
+    hung: Option<([usize; 4], u64)>,
     /// What was printed last, for drawing the window again when its size changes
     recent: VecDeque<Line>,
     /// Where the cursor is: line of the live area, column
@@ -30,7 +43,7 @@ const END: &str = "\x1b[?2026l";
 
 impl Screen {
     pub fn open(caps: Caps) -> io::Result<Screen> {
-        let mut s = Screen { caps, width: 80, height: 24, shown: vec![], recent: VecDeque::new(), at: (0, 0), out: String::new(), written: 0, raw: false };
+        let mut s = Screen { caps, width: 80, height: 24, shown: vec![], hung: None, recent: VecDeque::new(), at: (0, 0), out: String::new(), written: 0, raw: false };
         s.measure();
         terminal::enable_raw_mode()?;
         s.raw = true;
@@ -72,14 +85,17 @@ impl Screen {
     }
 
     /// Prints `above` for good and shows `live` below it. `cursor`: line and column in `live`, or none to hide it.
-    pub fn frame(&mut self, above: &[Line], live: Vec<Line>, cursor: Option<(usize, usize)>) -> io::Result<()> {
+    pub fn frame(&mut self, above: &[Line], live: Vec<Line>, cursor: Option<(usize, usize)>, picture: Option<Picture>) -> io::Result<()> {
         let room = self.room();
         let mut live: Vec<Line> = live.into_iter().map(|l| l.cut(room)).collect();
         // it never gets taller than the window: the upper lines are the ones you can do without
         let extra = live.len().saturating_sub(self.height.saturating_sub(1));
         live.drain(..extra);
         let cursor = cursor.map(|(r, c)| (r.saturating_sub(extra), c.min(room)));
-        if above.is_empty() && live == self.shown && cursor.unwrap_or(self.at) == self.at {
+        let picture = picture.filter(|p| p.row >= extra && p.row - extra + p.rows < live.len() && p.col + p.cols <= room && !p.sixel.is_empty());
+        let place = picture.as_ref().map(|p| [p.row - extra, p.col, p.rows, p.cols]);
+        let same = self.hung == place.zip(picture.as_ref().map(|p| p.id));
+        if above.is_empty() && live == self.shown && same && cursor.unwrap_or(self.at) == self.at {
             return Ok(());
         }
         self.out.clear();
@@ -96,9 +112,13 @@ impl Screen {
         let extra = self.recent.len().saturating_sub(300);
         self.recent.drain(..extra);
         let all = !above.is_empty() || self.shown.is_empty();
+        let before = self.hung.map(|h| h.0).filter(|_| !all);
+        let stays = before.is_some() && before == place;
+        let within = |p: Option<[usize; 4]>, i: usize| p.is_some_and(|p| (p[0]..p[0] + p[2]).contains(&i));
         let mut row = 0;
         for (i, l) in live.iter().enumerate() {
-            if !all && self.shown.get(i) == Some(l) {
+            // text takes a picture away that was there: where one has gone, the lines are written again
+            if !all && self.shown.get(i) == Some(l) && (stays || !within(before, i)) {
                 continue;
             }
             // go there: lines that exist are stepped over, new ones are made
@@ -107,7 +127,13 @@ impl Screen {
                 row += 1;
             }
             self.out.push('\r');
-            self.put(l);
+            if let (true, Some([_, col, _, cols])) = (stays && within(place, i), place) {
+                // beside a picture that stays, only what is right of it
+                self.out.push_str(&format!("\x1b[{}C", col + cols));
+                self.put(&l.skip(col + cols));
+            } else {
+                self.put(l);
+            }
         }
         let last = live.len().saturating_sub(1);
         if all || live.len() < self.shown.len() {
@@ -123,6 +149,26 @@ impl Screen {
             }
             self.out.push_str("\x1b[J");
         }
+        if let (Some(p), Some([top, col, rows, cols]), false) = (&picture, place, stays && same) {
+            match top.cmp(&row) {
+                std::cmp::Ordering::Less => self.out.push_str(&format!("\x1b[{}A", row - top)),
+                std::cmp::Ordering::Greater => self.out.push_str(&format!("\x1b[{}B", top - row)),
+                _ => {}
+            }
+            self.out.push_str(&format!("\r\x1b[{col}C"));
+            if stays {
+                // the old one first: the new one is open in places
+                for _ in 0..rows {
+                    self.out.push_str(&format!("\x1b[{cols}X\x1b[B"));
+                }
+                self.out.push_str(&format!("\x1b[{rows}A"));
+            }
+            self.out.push_str("\x1b7");
+            self.out.push_str(p.sixel);
+            self.out.push_str("\x1b8");
+            row = top;
+        }
+        self.hung = place.zip(picture.map(|p| p.id));
         let (r, c) = cursor.unwrap_or((row, 0));
         match r.cmp(&row) {
             std::cmp::Ordering::Less => self.out.push_str(&format!("\x1b[{}A", row - r)),
@@ -162,7 +208,7 @@ impl Screen {
             self.up(before + above); // above that is what your shell had shown
         }
         self.out.push_str("\x1b[J");
-        (self.shown, self.at) = (vec![], (0, 0));
+        (self.shown, self.hung, self.at) = (vec![], None, (0, 0));
         self.flush()?;
         let n = self.height.saturating_sub(4).min(self.recent.len());
         let last = self.recent.split_off(self.recent.len() - n);
@@ -183,7 +229,7 @@ impl Screen {
     /// Takes the live area away and gives the terminal back.
     pub fn close(&mut self) {
         if std::mem::take(&mut self.raw) {
-            let _ = self.frame(&[], vec![], None);
+            let _ = self.frame(&[], vec![], None, None);
             restore();
         }
     }
