@@ -140,7 +140,7 @@ pub fn tidied() {
 }
 
 fn capture_exe() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("AGENT_CAPTURE") {
+    if let Some(p) = crate::paths::var("CAPTURE") {
         return Some(PathBuf::from(p));
     }
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();

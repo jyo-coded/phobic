@@ -315,7 +315,7 @@ fn others() -> Vec<Note> {
     for f in files.into_iter().filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy().starts_with("engine-") && n.to_string_lossy().ends_with(".json"))) {
         let Some(n) = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Note>(&t).ok()) else { continue };
         let alive = is_running(n.pid, "llama-server");
-        if alive && is_running(n.owner, "agent") {
+        if alive && ["phobic", "agent"].iter().any(|name| is_running(n.owner, name)) {
             if n.owner != std::process::id() {
                 out.push(n);
             }

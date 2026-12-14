@@ -1,16 +1,18 @@
 [package]
-name = "agent-sandbox"
+name = "phobic-sandbox"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "OS-enforced sandbox for commands the agent runs (Windows: own account, write-restricted token, firewall)"
 
 [lib]
-name = "agent_sandbox"
+name = "phobic_sandbox"
 path = "src/lib.rs"
 
 [[bin]]
-name = "agent-sandbox"
+name = "phobic-sandbox"
 path = "src/main.rs"
 
 [dependencies]

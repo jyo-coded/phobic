@@ -8,17 +8,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
-use agentcore::changes::{Diff, FileChange, UndoResult};
-use agentcore::abliteration::{self, Ready};
-use agentcore::guard::{Answer, GuardEvent};
-use agentcore::hub::{Hub, Overview, SessionView, UiEvent};
-use agentcore::hw::Hardware;
-use agentcore::library::{self, HubFile, HubRepo, LibraryModel, Original};
-use agentcore::packages::{Package, Shelf};
-use agentcore::policy::Permission;
-use agentcore::settings::Settings;
-use agentcore::store::{Hit, Project, SessionMeta};
-use agentcore::{app, catalog, paths, profile, proxy, sandbox, studio, Mode};
+use phobic_core::changes::{Diff, FileChange, UndoResult};
+use phobic_core::abliteration::{self, Ready};
+use phobic_core::guard::{Answer, GuardEvent};
+use phobic_core::hub::{Hub, Overview, SessionView, UiEvent};
+use phobic_core::hw::Hardware;
+use phobic_core::library::{self, HubFile, HubRepo, LibraryModel, Original};
+use phobic_core::packages::{Package, Shelf};
+use phobic_core::policy::Permission;
+use phobic_core::settings::Settings;
+use phobic_core::store::{Hit, Project, SessionMeta};
+use phobic_core::{app, catalog, paths, profile, proxy, sandbox, studio, Mode};
 use serde::Serialize;
 use tauri::utils::assets::AssetKey;
 use tauri::{AppHandle, Assets, Emitter, Manager, State, Wry};
@@ -120,7 +120,7 @@ struct LaunchArgs {
     task: Option<String>,
 }
 
-/// `agent-desktop.exe [--project <folder>] [--task "<text>"]` (or a bare folder path) opens straight into a project.
+/// `phobic-desktop.exe [--project <folder>] [--task "<text>"]` (or a bare folder path) opens straight into a project.
 #[tauri::command]
 fn launch_args() -> LaunchArgs {
     parse_args(std::env::args().skip(1).collect(), &std::env::current_dir().unwrap_or_default())
@@ -189,7 +189,7 @@ async fn pick(app: &AppHandle, title: &str, what: Option<&str>) -> Option<PathBu
 #[tauri::command]
 async fn reveal(app: AppHandle, core: State<'_, Core>, project: i64, path: String) -> Res<()> {
     let root = core.hub(&app).await?.store().project(project).map_err(e)?.path;
-    let full = agentcore::policy::normalize(std::path::Path::new(&root), std::path::Path::new(&path));
+    let full = phobic_core::policy::normalize(std::path::Path::new(&root), std::path::Path::new(&path));
     if !full.starts_with(&root) {
         return Err("That file is outside the project.".into());
     }
@@ -544,7 +544,7 @@ async fn sandbox_status() -> Res<sandbox::Status> {
 }
 
 #[tauri::command]
-async fn sandbox_test() -> Res<Vec<agent_sandbox::Probe>> {
+async fn sandbox_test() -> Res<Vec<phobic_sandbox::Probe>> {
     let proxy = proxy::start().await.map_err(e)?;
     sandbox::self_test(proxy.port).await.map_err(e)
 }
@@ -624,7 +624,7 @@ mod closing {
 
     static CLOSING: AtomicBool = AtomicBool::new(false);
     static AGAIN: Mutex<Option<(Vec<String>, String)>> = Mutex::new(None);
-    const AFTER: &str = "AGENT_AFTER_PROCESS";
+    const AFTER: &str = "PHOBIC_AFTER_PROCESS";
 
     /// Returns true if it is closing already.
     pub fn begin() -> bool {
@@ -708,9 +708,25 @@ fn rest_while_minimized(window: &tauri::Window) {
     }
 }
 
+/// What the window remembers (widths, the last session, words you typed but didn't send) lies in a folder that is named
+/// after the app's identifier. Copies it from the one the app had before it was called PHOBIC, once.
+fn bring_memory(local: &std::path::Path, id: &str) {
+    let place = |id: &str| local.join(id).join("EBWebView").join("Default").join("Local Storage").join("leveldb");
+    let (new, old) = (place(id), place(&id.replace("dev.phobic.", "dev.local-coding-agent.")));
+    if new == old || new.exists() || !old.is_dir() || std::fs::create_dir_all(&new).is_err() {
+        return;
+    }
+    for f in std::fs::read_dir(&old).into_iter().flatten().flatten().filter(|f| f.file_name() != "LOCK") {
+        let _ = std::fs::copy(f.path(), new.join(f.file_name()));
+    }
+}
+
 fn main() {
     closing::wait_for_previous();
     let mut context = tauri::generate_context!();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        bring_memory(local.as_ref(), &context.config().identifier);
+    }
     let _ = OWN.set(context.set_assets(Box::new(WithPackages)));
     tauri::Builder::default()
         // one window per installation: starting the app again brings the open one forward (and opens the folder given)
@@ -761,4 +777,25 @@ fn main() {
         })
         .run(context)
         .expect("failed to start the app window");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_window_remembers_across_the_new_name() {
+        let local = std::env::temp_dir().join(format!("phobic-memory-{}", std::process::id()));
+        let place = |id: &str| local.join(id).join("EBWebView/Default/Local Storage/leveldb");
+        std::fs::create_dir_all(place("dev.local-coding-agent.desktop")).unwrap();
+        for f in ["000003.log", "LOCK"] {
+            std::fs::write(place("dev.local-coding-agent.desktop").join(f), "old").unwrap();
+        }
+        let new = place("dev.phobic.desktop");
+        super::bring_memory(&local, "dev.phobic.desktop");
+        assert!(new.join("000003.log").exists() && !new.join("LOCK").exists());
+        // only once: what the window has learned since then is not overwritten
+        std::fs::write(new.join("000003.log"), "new").unwrap();
+        super::bring_memory(&local, "dev.phobic.desktop");
+        assert_eq!(std::fs::read_to_string(new.join("000003.log")).unwrap(), "new");
+        std::fs::remove_dir_all(local).unwrap();
+    }
 }

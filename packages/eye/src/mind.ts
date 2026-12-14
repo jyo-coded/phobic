@@ -3,6 +3,7 @@
 //
 // The rule that matters most: a working mood needs a working agent. The eye never looks busy on its own.
 import type * as C from "@core";
+import { of } from "./colours.ts";
 import type { Pose } from "./eye.ts";
 import type { Heard } from "../../../crates/desktop/ui/src/extra.ts";
 /** What you do */
@@ -11,7 +12,8 @@ export type Felt = "type" | "move" | "near" | "scroll" | "select" | "poke" | "re
 export type Look = "you" | "away" | "down" | "side" | "words" | "tail" | "step" | "note" | "ask" | "box" | "head" | "pointer";
 /** Where that is when it can't be found, or when nothing may move: right and down are positive */
 const roughly: Record<Look, readonly [number, number]> = { you: [0, 0], away: [0.5, -0.75], down: [0, 0.6], side: [-0.9, 0.1], words: [-0.8, 0.1], tail: [-0.8, 0.35], step: [-0.8, 0.35], note: [-0.8, 0.35], ask: [-0.75, 0.6], box: [-0.65, 0.9], head: [-0.8, -0.85], pointer: [0, 0] };
-export type Tone = "ok" | "need" | "bad" | "ember";
+/** `flare`: the bright form of the colour the eye has anyway */
+export type Tone = "ok" | "need" | "bad" | "flare";
 
 type Mood = {
   look: Look;
@@ -56,7 +58,7 @@ export const moods = {
   reaching: { look: "step", lid: 0.74, pupil: 0.75, turn: 0.9, fire: 1.2 },
   checking: { look: "step", lid: 0.42, pupil: 0.12, stir: [0.2, 420], turn: 0.3, fire: 1.15 },
   // longer work outside of a conversation
-  operating: { look: "step", lid: 0.5, pupil: 0.14, tone: "ember", turn: 1.3, fire: 1.4 },
+  operating: { look: "step", lid: 0.5, pupil: 0.14, tone: "flare", turn: 1.3, fire: 1.4 },
   fetching: { look: "step", lid: 0.56, pupil: 0.3, turn: 0.5 },
   probing: { look: "step", lid: 0.7, pupil: 0.14, stir: [0.7, 300], fire: 1.2 },
   // it needs you, and waits without fidgeting
@@ -72,7 +74,7 @@ export const moods = {
   done: { look: "tail", lid: 0.6, pupil: 0.45, blink: true, hold: 1500 },
   stopped: { look: "box", lid: 0.36, pupil: 0.3, hold: 1000 },
   undone: { look: "head", lid: 0.56, pupil: 0.4, turn: -7, hold: 900 },
-  unlocked: { look: "you", lid: 0.92, pupil: 0.05, tone: "ember", turn: 5, fire: 1.8, hold: 1500 },
+  unlocked: { look: "you", lid: 0.92, pupil: 0.05, tone: "flare", turn: 5, fire: 1.8, hold: 1500 },
   locked: { look: "you", lid: 0.5, pupil: 0.3, turn: -5, blink: true, hold: 1000 },
   poked: { look: "pointer", lid: 0.82, pupil: 0.85, blink: true, hold: 1400 },
   noticed: { look: "note", lid: 0.6, pupil: 0.3, hold: 1200 },
@@ -88,9 +90,11 @@ const STARE = 3000, BACK = 1200;
 const ease = (t: number) => t * t * (3 - 2 * t);
 
 export class Mind {
-  pose: Pose = { lid: 0, open: 0, x: 0, y: 0, pupil: 0.3, block: 0, tint: 0, fire: 0.5, spin: 0, here: 0 };
+  pose: Pose = { lid: 0, open: 0, x: 0, y: 0, pupil: 0.3, block: 0, green: 0, grey: 1, tint: 0, fire: 0.5, spin: 0, here: 0 };
   mood: MoodName = "asleep";
-  tone: Tone = "ember";
+  tone: Tone = "flare";
+  /** What the refusal switch really is at. Nothing else gives the eye its colour */
+  stance: C.Stance = "unknown";
   look: Look = "you";
   /** Poses only, no movement */
   still = false;
@@ -106,7 +110,6 @@ export class Mind {
   private run: C.RunState = "idle";
   private step: MoodName = "thinking";
   private asked = new Set<number>();
-  private off = false;
   private job: { mood: MoodName; part: number } | null = null;
   private flash: { mood: MoodName; until: number } | null = null;
   private at = { active: -Infinity, type: -Infinity, move: -Infinity, near: -Infinity, quiet: -Infinity, blink: -Infinity, nextBlink: 0, glance: 0, nextGlance: 0, stir: 0 };
@@ -122,7 +125,7 @@ export class Mind {
   /** A real event. */
   hear(e: Heard, now: number) {
     if (e.type === "view") {
-      Object.assign(this, { run: e.run, off: e.off, flash: null, step: "thinking" });
+      Object.assign(this, { run: e.run, stance: e.stance, flash: null, step: "thinking" });
       this.asked = new Set(e.asked ? [0] : []);
       this.at.quiet = -Infinity;
       this.stay(now);
@@ -137,11 +140,15 @@ export class Mind {
         break;
       }
       case "engine": if (e.engine.state !== "failed") return; this.show("failed", now); break;
+      case "stance": {
+        // something was switched: not if it only became known, or isn't known any more
+        if (e.stance !== this.stance && e.stance !== "unknown" && this.stance !== "unknown") this.show(e.stance === "on" ? "locked" : "unlocked", now);
+        this.stance = e.stance;
+        break;
+      }
       case "session": {
-        const off = e.meta.mode.kind === "unrestricted";
-        if (off !== this.off) this.show(off ? "unlocked" : "locked", now);
         if (e.state === "working" && (this.run === "idle" || this.run === "loading" || this.run === "queued") && this.step !== "scan") this.step = "thinking";
-        [this.off, this.run] = [off, e.state];
+        this.run = e.state;
         break;
       }
       case "item": {
@@ -245,9 +252,12 @@ export class Mind {
     p.y = go(p.y, y + this.shift[1], pace);
     p.pupil = go(p.pupil, name === "fetching" ? 0.1 + 0.8 * (this.job?.part ?? 0) : name === "idle" && life && now - at.near < 900 ? 0.7 : m.pupil, 170); // it fills with a download, and widens when you come close
     p.block = go(p.block, m.block ?? 0, 130);
-    if (m.tone || this.off) this.tone = m.tone ?? "ember";
-    p.tint = go(p.tint, name === "operating" ? 0.2 + 0.8 * (this.job?.part ?? 0) : m.tone ? 1 : this.off ? 0.85 : 0, 150);
-    p.fire = go(p.fire, (m.fire ?? 1) + (this.off ? 0.25 : 0), 190);
+    const { iris, heat } = of(this.stance, true);
+    p.green = go(p.green, iris === "green" ? 1 : 0, 260);
+    p.grey = go(p.grey, iris === "grey" ? 1 : 0, 260);
+    if (m.tone || heat) this.tone = m.tone ?? "flare";
+    p.tint = go(p.tint, name === "operating" ? 0.2 + 0.8 * (this.job?.part ?? 0) : m.tone ? 1 : heat, 150);
+    p.fire = go(p.fire, (m.fire ?? 1) + (heat ? 0.25 : 0), 190);
     if (m.turn && !this.still) p.spin += (m.turn * dt) / 1000;
 
     if (moving) return 0;

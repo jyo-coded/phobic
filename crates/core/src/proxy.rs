@@ -60,7 +60,7 @@ pub async fn start() -> Result<Proxy> {
     // One of the ports the sandbox's firewall rules leave open; any port if all are taken (then only the
     // unenforced, proxy-setting mode works and the status says so).
     let mut listener = None;
-    for p in agent_sandbox::PROXY_PORT_FIRST..=agent_sandbox::PROXY_PORT_LAST {
+    for p in phobic_sandbox::PROXY_PORT_FIRST..=phobic_sandbox::PROXY_PORT_LAST {
         if let Ok(l) = TcpListener::bind(("127.0.0.1", p)).await {
             listener = Some(l);
             break;

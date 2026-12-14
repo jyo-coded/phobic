@@ -42,7 +42,7 @@ function Purpose(p: { next: () => void }) {
   const [pick, setPick] = createSignal(app.status?.purpose ?? "coding");
   return (
     <div class="step">
-      <h1>A coding agent that runs entirely on your computer</h1>
+      <h1>PHOBIC, a coding agent that runs entirely on your computer</h1>
       <p class="lead">No account, no subscription, and your code never leaves this machine. What will you mostly use it for?</p>
       <div class="options" role="radiogroup">
         <For each={list()}>{([id, text]) => <button role="radio" aria-checked={pick() === id} classList={{ on: pick() === id }} onClick={() => setPick(id)}><span class="ring" />{text}</button>}</For>

@@ -1,14 +1,14 @@
 //! The command line: an interactive coding agent in the terminal, and the same commands for scripts.
 //!
-//!   agent                    work on the current folder
-//!   agent "fix the tests"    the same, and start with this
-//!   agent run "<task>"       one task, then exit
-//!   agent <command>          everything in `commands.rs` that is marked for the shell
+//!   phobic                   work on the current folder
+//!   phobic "fix the tests"   the same, and start with this
+//!   phobic run "<task>"      one task, then exit
+//!   phobic <command>         everything in `commands.rs` that is marked for the shell
 //!
 //! It sits on the same core, history and settings as the desktop app.
 
-use agentcore::policy::Permission;
-use agentcore::{app, store::Store};
+use phobic_core::policy::Permission;
+use phobic_core::{app, store::Store};
 use anyhow::{bail, Context, Result};
 
 mod brand;
@@ -38,7 +38,7 @@ fn main() {
     let code = runtime.block_on(start(args));
     // a key that is being waited for would hold up the end
     runtime.shutdown_background();
-    agentcore::studio::tidied();
+    phobic_core::studio::tidied();
     std::process::exit(code);
 }
 
@@ -47,7 +47,7 @@ fn main() {
 fn tie_together() {
     #[cfg(windows)]
     {
-        if let Some(job) = agentcore::job::Job::new() {
+        if let Some(job) = phobic_core::job::Job::new() {
             job.assign(std::process::id());
             std::mem::forget(job); // the system closes it when the process is gone
         }
@@ -56,17 +56,18 @@ fn tie_together() {
     }
 }
 
-/// The command line can share the data of an app that is somewhere else: a file `agent.home` beside it names the folder.
-/// `AGENT_HOME` is stronger. The same goes for the tool that the Studio needs.
+/// The command line can share the data of an app that is somewhere else: a file `phobic.home` beside it names the folder
+/// (`agent.home` before the product had its name).
+/// `PHOBIC_HOME` is stronger. The same goes for the tool that the Studio needs.
 fn find_home() {
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return };
-    if std::env::var("AGENT_HOME").map_or(true, |v| v.trim().is_empty()) {
-        if let Some(home) = std::fs::read_to_string(dir.join("agent.home")).ok().map(|t| t.trim().trim_start_matches('\u{feff}').to_string()).filter(|t| !t.is_empty()) {
-            std::env::set_var("AGENT_HOME", dir.join(home));
+    if phobic_core::paths::var("HOME").is_none() {
+        if let Some(home) = ["phobic.home", "agent.home"].iter().find_map(|f| std::fs::read_to_string(dir.join(f)).ok()).map(|t| t.trim().trim_start_matches('\u{feff}').to_string()).filter(|t| !t.is_empty()) {
+            std::env::set_var("PHOBIC_HOME", dir.join(home));
         }
     }
     if let Some(tool) = ops::capture_tool() {
-        std::env::set_var("AGENT_CAPTURE", tool);
+        std::env::set_var("PHOBIC_CAPTURE", tool);
     }
 }
 
@@ -77,7 +78,7 @@ async fn start(mut args: Vec<String>) -> i32 {
     match go(args, out).await {
         Ok(code) => code,
         Err(e) => {
-            let l = view::notice(agentcore::store::Level::Error, &format!("{e:#}"), None, out.width(), &out.look);
+            let l = view::notice(phobic_core::store::Level::Error, &format!("{e:#}"), None, out.width(), &out.look);
             for line in l {
                 let mut t = String::new();
                 tui::style::write(&mut t, &line, out.caps.depth, out.caps.unicode);
@@ -144,8 +145,8 @@ async fn go(mut args: Vec<String>, out: Out) -> Result<i32> {
 
 /// A session by the beginning of its id, or the last one of this folder.
 fn session(id: Option<&str>) -> Result<String> {
-    let store = Store::open(&agentcore::paths::home().join("history.db"))?;
-    let here = agentcore::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?).display().to_string();
+    let store = Store::open(&phobic_core::paths::home().join("history.db"))?;
+    let here = phobic_core::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?).display().to_string();
     let projects = store.projects()?;
     let mut list = store.sessions()?.into_iter().filter(|s| s.turns > 0);
     match id {

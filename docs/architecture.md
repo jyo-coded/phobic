@@ -1,11 +1,11 @@
-# Architecture
+# How PHOBIC is built
 
-How the product is built today (2026-12-14). Why it is built this way is in [decisions.md](decisions.md); measurements are in [benchmarks.md](benchmarks.md).
+This is how it is today (2026-12-14). Why it is built this way is in [decisions.md](decisions.md); measurements are in [benchmarks.md](benchmarks.md).
 
 ## 1. Shape
 
 ```
- Desktop app (Tauri window, SolidJS interface)        Command line (`agent`)
+ Desktop app (Tauri window, SolidJS interface)        Command line (`phobic`)
         │ typed calls and events                             │ direct calls
         └──────────────────────┬─────────────────────────────┘
                                ▼
@@ -20,7 +20,7 @@ How the product is built today (2026-12-14). Why it is built this way is in [dec
  │  store (SQLite): projects, transcripts, prompts, file versions, decisions      │
  └───────────┬──────────────────────────────────────────────────┬────────────────┘
              ▼                                                  ▼
-   llama-server (separate process)                  agent-sandbox (separate program)
+   llama-server (separate process)                  phobic-sandbox (separate program)
    model + abliteration file at strength 0          holds commands, tests itself
 ```
 
@@ -34,12 +34,12 @@ How the product is built today (2026-12-14). Why it is built this way is in [dec
 |---|---|
 | `hub` | The one entry point for both interfaces: sessions, turns, engine loading and unloading, approvals, undo, rewind |
 | `store` | SQLite with full-text search. The transcript you see and the conversation the model sees are stored separately |
-| `agent` | The loop: model → tools → model. Steering, loop breaking, condensing, verification |
+| `phobic` | The loop: model → tools → model. Steering, loop breaking, condensing, verification |
 | `tools`, `exec` | The seven tools; running commands with live output, time limit and bounded memory |
 | `changes` | Saves both versions of every changed file, also for changes made by commands; diffs; undo |
 | `syntax`, `checks` | Syntax check after every write (tree-sitter); finding and judging the project's test command |
 | `policy`, `guard`, `proxy` | Rules, questions to you, the record of decisions, and the only way out to the network |
-| `sandbox` | Uses the enforced sandbox of Windows (`agent-sandbox` accounts) or Linux (bubblewrap) |
+| `sandbox` | Uses the enforced sandbox of Windows (`phobic-sandbox` accounts) or Linux (bubblewrap) |
 | `engine` | Installs, starts and shares llama-server; the refusal switch; external engines |
 | `app`, `hw`, `catalog`, `library`, `gguf` | Hardware scan, memory plan, models and what is inside a model file |
 | `effects` | Reads a command line as the shell does and says what it changes; whatever it doesn't understand counts as a change |
@@ -104,7 +104,7 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 - `commands.rs` and `settings.rs` describe every command and setting once: for help, completion, lists, scripts and the manual ([cli.md](cli.md)).
 - `view.rs` draws entries of the conversation, `report.rs` the answers of commands; both are used inside a session and outside of one. `ops.rs` holds what both ways in do before they call the core.
 - `tui/`: `app.rs` is the state and the loop, `draw.rs` the live area, `act.rs` the commands, `menu.rs` lists and forms, `screen.rs` writes, `style.rs` cleans and colours all text, `md.rs` Markdown as it arrives, `eye.rs` and `mind.rs` the eye and its moods, `caps.rs` what the terminal can do.
-- `plain.rs` is the same without a live area, for pipes, `agent run`, simple terminals and screen readers.
+- `plain.rs` is the same without a live area, for pipes, `phobic run`, simple terminals and screen readers.
 - The tests in `crates/cli/tests` run the real program in a pseudo terminal against a scripted stand-in for an engine.
 
 ### An optional package
@@ -156,4 +156,4 @@ guard says yes ─► look at the project's files ─► sandbox runs it ─► 
 
 ## 6. Storage
 
-Everything is in one folder (`%LOCALAPPDATA%\LocalCodingAgent`, or `home` next to a portable copy): `history.db`, `settings.json`, `library.json`, `models/`, `engines/`, `profiles/`, `logs/`, `sandbox/`. Decisions older than 90 days are deleted; sessions are kept until you delete them.
+Everything is in one folder (`%LOCALAPPDATA%\PHOBIC`, or `home` next to a portable copy): `history.db`, `settings.json`, `library.json`, `models/`, `engines/`, `profiles/`, `logs/`, `sandbox/`. Decisions older than 90 days are deleted; sessions are kept until you delete them.

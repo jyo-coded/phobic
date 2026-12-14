@@ -1,5 +1,5 @@
-//! Every command, described once: for `/help`, completion, `agent help` and the manual. The same word does the same
-//! thing inside a session (`/theme ryu`) and outside of one (`agent theme ryu`).
+//! Every command, described once: for `/help`, completion, `phobic help` and the manual. The same word does the same
+//! thing inside a session (`/theme ryu`) and outside of one (`phobic theme ryu`).
 
 pub struct Command {
     pub name: &'static str,
@@ -9,7 +9,7 @@ pub struct Command {
     pub group: &'static str,
     /// What its first word can be, for completion
     pub words: &'static [&'static str],
-    /// Works as `agent <name>` too
+    /// Works as `phobic <name>` too
     pub shell: bool,
 }
 

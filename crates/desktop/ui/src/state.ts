@@ -293,4 +293,10 @@ export const isOff = (m?: C.SessionMeta | null) => m?.mode.kind === "unrestricte
 export const altered = () => app.status?.altered ?? null;
 /** Nothing refuses in the session on screen, for one reason or the other */
 export const loose = () => isOff(app.open?.meta) || !!altered();
+/** What the refusal switch really is at: the colour of the eye. The same rule as `Stance::of` in the core */
+export const stance = (): C.Stance => {
+  const m = app.open?.meta.mode, r = app.status?.profile?.recommended, known = !!app.status?.model_installed && !app.settings.engine_url.trim();
+  if (known && m?.kind === "unrestricted" && r !== undefined) return m.strength > r + 0.001 ? "stronger" : "off";
+  return altered() ? "off" : known ? "on" : "unknown";
+};
 export const busy = () => !!app.open && app.open.state !== "idle";

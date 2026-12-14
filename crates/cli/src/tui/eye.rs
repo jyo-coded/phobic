@@ -1,5 +1,10 @@
-//! The eye of the desktop app, in the cells of a terminal: a heavy slanted lid, a slit for a pupil, an iris like embers,
+//! The eye of the desktop app, in the cells of a terminal: a heavy slanted lid, a slit for a pupil, an iris that burns,
 //! made of the text it looks at. It knows nothing about the agent; `mind.rs` decides the pose.
+
+use std::sync::LazyLock;
+
+use phobic_core::refusals::Stance;
+use serde_json::Value;
 
 use super::style::{Depth, Ink, Line, Style};
 use super::themes::{mix, Look, Rgb};
@@ -15,7 +20,10 @@ pub struct Pose {
     pub y: f32,
     /// 0 a thin slit, 1 wide
     pub pupil: f32,
-    /// How far the colour of the iris has gone to the tone of the moment
+    /// How far the iris is green or grey instead of amber: the state of the refusal switch
+    pub green: f32,
+    pub grey: f32,
+    /// How far its colour has gone from there to the tone of the moment
     pub tint: f32,
     /// How brightly it burns: 1 as usual
     pub fire: f32,
@@ -27,7 +35,7 @@ pub struct Pose {
 
 impl Default for Pose {
     fn default() -> Pose {
-        Pose { lid: 0.0, open: 0.0, x: 0.0, y: 0.0, pupil: 0.3, tint: 0.0, fire: 0.5, spin: 0.0, here: 0.0 }
+        Pose { lid: 0.0, open: 0.0, x: 0.0, y: 0.0, pupil: 0.3, green: 0.0, grey: 1.0, tint: 0.0, fire: 0.5, spin: 0.0, here: 0.0 }
     }
 }
 
@@ -37,8 +45,52 @@ const RISE: f32 = 0.2;
 const BALL: f32 = 1.06;
 /// A cell is about twice as tall as it is wide
 const TALL: f32 = 2.0;
-const EMBERS: [(f32, Rgb); 5] = [(0.0, [255, 232, 150]), (0.2, [255, 176, 66]), (0.55, [250, 112, 30]), (0.85, [190, 58, 16]), (1.0, [92, 26, 12])];
-const ON_PAPER: [(f32, Rgb); 5] = [(0.0, [196, 104, 0]), (0.2, [204, 84, 4]), (0.55, [182, 58, 6]), (0.85, [122, 32, 8]), (1.0, [66, 18, 8])];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Iris {
+    Amber,
+    Green,
+    Grey,
+}
+/// What belongs to a state of the refusal switch
+pub struct Colour {
+    pub iris: Iris,
+    /// How far the iris goes to its flare while that state lasts
+    pub heat: f32,
+    flare: [Rgb; 2],
+    light: [Rgb; 2],
+}
+/// All colours of the eye come from one file that the desktop app reads, too.
+struct Colours {
+    modes: [Colour; 4],
+    irises: [[Vec<(f32, Rgb)>; 2]; 3],
+}
+static COLOURS: LazyLock<Colours> = LazyLock::new(|| {
+    let v: Value = serde_json::from_str(include_str!("../../../../assets/eye.json")).expect("assets/eye.json");
+    let rgb = |v: &Value| -> Rgb { std::array::from_fn(|i| v[i].as_u64().expect("a colour") as u8) };
+    let both = |v: &Value| ["dark", "paper"].map(|g| rgb(&v[g]));
+    let mode = |name: &str| {
+        let m = &v["modes"][name];
+        let iris = match m["iris"].as_str() { Some("amber") => Iris::Amber, Some("green") => Iris::Green, _ => Iris::Grey };
+        Colour { iris, heat: m["heat"].as_f64().expect("heat") as f32, flare: both(&m["flare"]), light: both(&m["light"]) }
+    };
+    let stops = |v: &Value| v.as_array().expect("an iris").iter().map(|s| (s[0].as_f64().expect("a place") as f32, rgb(&s[1]))).collect();
+    Colours { modes: ["on", "off", "stronger", "unknown"].map(mode), irises: ["amber", "green", "grey"].map(|i| ["dark", "paper"].map(|g| stops(&v["irises"][i][g]))) }
+});
+pub fn colour(s: Stance) -> &'static Colour {
+    &COLOURS.modes[match s { Stance::On => 0, Stance::Off => 1, Stance::Stronger => 2, Stance::Unknown => 3 }]
+}
+impl Colour {
+    pub fn flare(&self, light: bool) -> Ink {
+        let [r, g, b] = self.flare[light as usize];
+        Ink::Rgb(r, g, b)
+    }
+    /// For what comes from the eye: its small form, and the words it reads
+    pub fn light(&self, light: bool) -> Ink {
+        let [r, g, b] = self.light[light as usize];
+        Ink::Rgb(r, g, b)
+    }
+}
 
 fn clamp(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
@@ -57,8 +109,18 @@ fn fibres(n: usize, seed: f32, turns: f32) -> f32 {
 fn grain(i: usize) -> f32 {
     ((i as f32 * 12.9898 + 4.1).sin() * 43758.547).abs().fract()
 }
-fn ember(light: bool, at: f32) -> [f32; 3] {
-    let stops = if light { &ON_PAPER } else { &EMBERS };
+/// The iris at `at`, from the edge of the pupil to the rim, with the colours of the moment
+fn burn(p: &Pose, light: bool, at: f32) -> [f32; 3] {
+    let parts = [1.0 - p.green - p.grey, p.green, p.grey];
+    let mut out = [0.0; 3];
+    for (stops, part) in COLOURS.irises.iter().zip(parts).filter(|(_, part)| *part > 0.0) {
+        for (sum, c) in out.iter_mut().zip(stop(&stops[light as usize], at)) {
+            *sum += c * part;
+        }
+    }
+    out
+}
+fn stop(stops: &[(f32, Rgb)], at: f32) -> [f32; 3] {
     let k = stops.iter().position(|(s, _)| *s >= at).unwrap_or(4).max(1);
     let ((a, x), (b, y)) = (stops[k - 1], stops[k]);
     let f = clamp((at - a) / (b - a));
@@ -213,7 +275,7 @@ impl Eye {
                         let ray = 0.7 * fibres(31, 1.3, turns + rr * 0.012) + 0.3 * fibres(79, 7.1, turns - rr * 0.02);
                         let glow = (px * 0.55 + py * 0.8).max(0.0);
                         v = (0.4 + 0.9 * ray * ray * ray + 0.6 * (-rr * 4.0).exp() + 0.5 * glow * glow) * (1.0 - 0.8 * step(0.8, 0.98, d)) * (0.3 + 0.7 * shade) * p.fire;
-                        let (base, m, bright) = (ember(light, clamp(rr * 0.8 + (1.0 - ray) * 0.32)), p.tint * 0.86, 1.2 - 0.62 * rr);
+                        let (base, m, bright) = (burn(p, light, clamp(rr * 0.8 + (1.0 - ray) * 0.32)), p.tint * 0.86, 1.2 - 0.62 * rr);
                         c = std::array::from_fn(|i| base[i] + ((tone[i] * bright).min(255.0) - base[i]) * m);
                         // a window reflected in it: a character or two that catch the light
                         let shine = (1.0 - ((px + 0.43) / 0.25).hypot((py + 0.2) / 0.2).powi(2)).max(0.0).sqrt() * (depth / 0.05).min(1.0);
@@ -292,7 +354,7 @@ impl Eye {
 }
 
 /// The eye in five characters, for small windows and the status line.
-pub fn small(p: &Pose, tone: Ink, look: &Look) -> Line {
+pub fn small(p: &Pose, tone: Ink, calm: Ink, look: &Look) -> Line {
     let at = ((p.x.clamp(-1.0, 1.0) + 1.0) * 1.49) as usize;
     let mut line = Line::of("‹", look.quiet());
     for i in 0..3 {
@@ -306,7 +368,7 @@ pub fn small(p: &Pose, tone: Ink, look: &Look) -> Line {
         } else {
             ' '
         };
-        let iris = if p.tint > 0.5 { tone } else { look.ember };
+        let iris = if p.tint > 0.5 { tone } else { calm };
         line.push(c.to_string(), if i == at && !shut { Style::new(iris).bold() } else { look.dim() });
     }
     line.add("›", look.quiet())
@@ -353,6 +415,34 @@ mod tests {
             }
             assert!(e.draw(&Pose::default(), look.bad, &look, Depth::True).iter().all(|l| l.text().trim().is_empty()));
         }
-        assert_eq!(small(&awake(), look.ok, &look).width(), 5);
+        assert_eq!(small(&awake(), look.ok, look.ember, &look).width(), 5);
+    }
+
+    /// The middle of all coloured characters, which is the iris
+    fn shown(s: Stance, light: bool, depth: Depth) -> [f64; 3] {
+        let (look, c) = (themes::named(if light { "whitegold" } else { "ryu" }).unwrap().look(light), colour(s));
+        let p = Pose { green: (c.iris == Iris::Green) as u8 as f32, grey: (c.iris == Iris::Grey) as u8 as f32, tint: c.heat, lid: 0.9, open: 0.9, ..awake() };
+        let (mut sum, mut n) = ([0.0; 3], 0.0);
+        for (_, s) in Eye::new(44, true, "abc").draw(&p, c.flare(light), &look, depth).into_iter().flat_map(|l| l.0) {
+            if let Ink::Rgb(r, g, b) = s.fg {
+                let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+                if max - min > 40 || c.iris == Iris::Grey {
+                    sum = [sum[0] + r as f64, sum[1] + g as f64, sum[2] + b as f64];
+                    n += 1.0;
+                }
+            }
+        }
+        assert!(n > 20.0, "{s:?}: {n}");
+        sum.map(|v| v / n)
+    }
+
+    #[test]
+    fn the_colour_says_what_the_switch_is_at() {
+        for light in [false, true] {
+            let [on, off, stronger, unknown] = [Stance::On, Stance::Off, Stance::Stronger, Stance::Unknown].map(|s| shown(s, light, Depth::True));
+            assert!(on[1] > on[0] && on[1] > on[2], "refusals on is green: {on:?}");
+            assert!(off[0] > off[1] * 1.3 && stronger[0] / stronger[1] > off[0] / off[1] * 1.2, "off is amber, stronger is redder: {off:?} {stronger:?}");
+            assert!((unknown[0] - unknown[2]).abs() < 25.0, "nothing is known, so no colour is shown: {unknown:?}");
+        }
     }
 }

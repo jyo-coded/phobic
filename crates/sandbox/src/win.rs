@@ -1,8 +1,8 @@
 //! Windows implementation. Three processes are involved in running one command:
 //!
 //! ```text
-//! app ──spawns──► agent-sandbox launch   (you)      kill-on-close job, logs the sandbox account on
-//!                     └──► agent-sandbox run   (sandbox account)   private desktop, write-restricted token
+//! app ──spawns──► phobic-sandbox launch   (you)      kill-on-close job, logs the sandbox account on
+//!                     └──► phobic-sandbox run   (sandbox account)   private desktop, write-restricted token
 //!                              └──► the command  (sandbox account, restricted token, private desktop)
 //! ```
 
@@ -30,7 +30,9 @@ use crate::{LaunchRequest, Probe, RunRequest, SetupRequest, SetupResult, ACCOUNT
 type Res<T> = Result<T, String>;
 
 const RULE_INTERNET: &str = "AgentSandbox-Block-Internet";
-const RULE_GROUP: &str = "Local Coding Agent sandbox";
+const RULE_GROUP: &str = "PHOBIC sandbox";
+/// What the group was called before the product had its name
+const OLD_GROUP: &str = "Local Coding Agent sandbox";
 const USER_LIST_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList";
 const GENERIC_ALL_: u32 = 0x1000_0000;
 
@@ -444,7 +446,7 @@ pub fn run_elevated(exe: &str, args: &str) -> Res<u32> {
 fn create_account(name: &str, password: &str) -> Res<bool> {
     unsafe {
         let (mut n, mut p) = (wide(name), wide(password));
-        let mut comment = wide("Runs the coding agent's commands, cut off from your files and the network. Not for signing in.");
+        let mut comment = wide("Runs PHOBIC's commands, cut off from your files and the network. Not for signing in.");
         let mut info: USER_INFO_1 = std::mem::zeroed();
         info.usri1_name = n.as_mut_ptr();
         info.usri1_password = p.as_mut_ptr();
@@ -469,7 +471,7 @@ fn create_account(name: &str, password: &str) -> Res<bool> {
 }
 
 fn create_group() -> Res<()> {
-    let (mut n, mut c) = (wide(GROUP), wide("The coding agent's sandbox accounts. Projects the agent works in are opened to this group."));
+    let (mut n, mut c) = (wide(GROUP), wide("PHOBIC's sandbox accounts. Projects it works in are opened to this group."));
     let info = LOCALGROUP_INFO_1 { lgrpi1_name: n.as_mut_ptr(), lgrpi1_comment: c.as_mut_ptr() };
     let rc = unsafe { NetLocalGroupAdd(null(), 1, &info as *const _ as *const u8, null_mut()) };
     const NERR_GROUP_EXISTS: u32 = 2223;
@@ -581,8 +583,8 @@ pub fn install(req: &SetupRequest) -> SetupResult {
         powershell(&format!(
             r#"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 $g='{RULE_GROUP}'
-Get-NetFirewallRule -Group $g -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -Name '{RULE_INTERNET}' -DisplayName 'Coding agent sandbox: no direct internet' -Group $g -Direction Outbound -Action Block -Profile Any -LocalUser 'D:(A;;CC;;;{strict})(A;;CC;;;{local})' -RemoteAddress @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','2000::/3','fc00::/7','fe80::/10') | Out-Null
+Get-NetFirewallRule -Group $g,'{OLD_GROUP}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -Name '{RULE_INTERNET}' -DisplayName 'PHOBIC sandbox: no direct internet' -Group $g -Direction Outbound -Action Block -Profile Any -LocalUser 'D:(A;;CC;;;{strict})(A;;CC;;;{local})' -RemoteAddress @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','2000::/3','fc00::/7','fe80::/10') | Out-Null
 "#
         ))?;
         r.steps.push("Cut both accounts off from the network (Windows network filters and a firewall rule)".into());
@@ -602,7 +604,7 @@ pub fn uninstall() -> SetupResult {
         r.error = e;
         return r;
     }
-    let _ = powershell(&format!("Get-NetFirewallRule -Group '{RULE_GROUP}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"));
+    let _ = powershell(&format!("Get-NetFirewallRule -Group '{RULE_GROUP}','{OLD_GROUP}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"));
     r.steps.push("Removed the network filters and firewall rule".into());
     for name in [ACCOUNT_STRICT, ACCOUNT_LOCAL] {
         if let Some(sid) = account_sid(name) {

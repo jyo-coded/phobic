@@ -3,6 +3,7 @@
 import type * as C from "@core";
 import type { Extra, Heard, Host, Place } from "../../../crates/desktop/ui/src/extra";
 import css from "../style.css?inline";
+import { of } from "./colours.ts";
 import { Eye, tall, type RGB, type Spot } from "./eye.ts";
 import { Field, type Look as FieldLook } from "./field.ts";
 import { Mind, moods, type Look, type MoodName } from "./mind.ts";
@@ -16,8 +17,6 @@ import { Tie } from "./tie.ts";
 const CODE = '"Eye Code"', FACES = [["Eye Text", "text"], ["Eye Code", "code"]] as const;
 const NOISE = "░▒▓/\\<>+=*#%&@$0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", some = () => NOISE[Math.floor(Math.random() * NOISE.length)];
 const SMALLEST = 140, LARGEST = 440;
-/** The iris when refusals are off burns hotter than usual: on dark, on paper */
-const HOT: [RGB, RGB] = [[255, 66, 24], [186, 22, 0]];
 /** A step of the agent as you would type it */
 const ECHO: Record<string, string> = { read_file: ":e ", write_file: ":w ", edit_file: ":s ", list_dir: ":Ex ", search: "/", run_command: ":!", fetch_url: ":e " };
 /** Moods in which it really follows something, and what it can follow */
@@ -63,12 +62,14 @@ export function start(host: Host, first: C.Effects): Extra {
       const s = getComputedStyle($(".right") ?? root), hex = (n: string): RGB => { const v = parseInt(s.getPropertyValue(n).trim().slice(1), 16) || 0x9a9a9a; return [v >> 16, (v >> 8) & 255, v & 255]; };
       colours = { ink: hex("--ink"), accent: hex("--ink"), ok: hex("--ok"), need: hex("--need"), bad: hex("--bad"), ember: hex("--ember") };
     }
-    root.style.setProperty("--eye-fire", dark ? "rgb(255 142 58)" : "rgb(172 70 8)");
+    light();
     paint(t);
     for (const f of fields.values()) f.set(sheet());
     eye = null; // drawn anew in the new colours
     settle();
   }
+  /** Lines and words that come from the eye have its colour */
+  const light = () => root.style.setProperty("--eye-fire", `rgb(${of(mind.stance, dark).light.join(" ")})`);
   const choice: Choice = {
     now: () => theme,
     show: (t) => { if (t !== theme) dress(t); },
@@ -162,7 +163,7 @@ export function start(host: Host, first: C.Effects): Extra {
   const pages = new MutationObserver(look); // pages are loaded when they are first opened
 
   // ---------------------------------------------------------------- the moving picture
-  let drawing = false, timer = 0, drew = 0, heard = 0, before = 0, tone = HOT[0], risen = 0, rush = 0;
+  let drawing = false, timer = 0, drew = 0, heard = 0, before = 0, tone: RGB = of(mind.stance, dark).flare, risen = 0, rush = 0;
   let pointer: (Box & { text: boolean }) | null = null, seen: Box | null = null; // now, and where it was last: the eye looks after it for a moment
 
   const last = { look: "you" as Look, at: 0, box: null as Box | null };
@@ -200,7 +201,7 @@ export function start(host: Host, first: C.Effects): Extra {
     // its characters rise: as fast as new ones come while the model writes, slowly otherwise
     const rises = fx.rise && !mind.still && p.lid > 0.06;
     if (rises && t >= risen) { eye.rise(); risen = t + (rush > 0 ? (rush--, 34) : eye.waiting > 2 ? 80 : busy() ? 190 : document.hasFocus() ? 420 : 900); }
-    const want = mind.tone === "ember" ? HOT[dark ? 0 : 1] : colours![mind.tone], k = p.tint < 0.05 ? 1 : 1 - Math.exp(-dt / 110);
+    const want = mind.tone === "flare" ? of(mind.stance, dark).flare : colours![mind.tone], k = p.tint < 0.05 ? 1 : 1 - Math.exp(-dt / 110);
     tone = [tone[0] + (want[0] - tone[0]) * k, tone[1] + (want[1] - tone[1]) * k, tone[2] + (want[2] - tone[2]) * k];
     body.toggleAttribute("data-along", mind.along);
     const side = body.dataset.read, says = telling.tell(t, eye, fx.gauge);
@@ -443,6 +444,7 @@ export function start(host: Host, first: C.Effects): Extra {
     if (gone) return;
     const now = performance.now();
     mind.hear(e, now);
+    if (e.type === "view" || e.type === "stance") light();
     follow(e, now);
     status();
     heard = now;

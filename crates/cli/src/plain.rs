@@ -1,13 +1,13 @@
-//! Working without a live area: for `agent run`, for pipes, for terminals that can't do more, and for screen readers.
+//! Working without a live area: for `phobic run`, for pipes, for terminals that can't do more, and for screen readers.
 //! Every line is printed once and stays.
 
 use std::io::{self, IsTerminal, Write};
 
-use agentcore::guard::{Answer, ApprovalRequest};
-use agentcore::hub::{EngineState, Hub, SessionView, UiEvent};
-use agentcore::policy::{Permission, Verdict};
-use agentcore::store::{ItemBody, ToolState};
-use agentcore::{app, Mode};
+use phobic_core::guard::{Answer, ApprovalRequest};
+use phobic_core::hub::{EngineState, Hub, SessionView, UiEvent};
+use phobic_core::policy::{Permission, Verdict};
+use phobic_core::store::{ItemBody, ToolState};
+use phobic_core::{app, Mode};
 use anyhow::{bail, Context, Result};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -32,7 +32,7 @@ impl Term {
         let session = match session {
             Some(id) => hub.view(id).await?,
             None => {
-                let dir = agentcore::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?);
+                let dir = phobic_core::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?);
                 crate::ops::fit_for_work(&dir)?;
                 let project = hub.open_project(&dir)?;
                 hub.create_session(project.id).await?
@@ -226,7 +226,7 @@ impl Term {
             match more {
                 Ok(true) => {}
                 Ok(false) => break,
-                Err(e) => self.out.print(&view::notice(agentcore::store::Level::Error, &format!("{e:#}"), None, self.out.width(), &look)),
+                Err(e) => self.out.print(&view::notice(phobic_core::store::Level::Error, &format!("{e:#}"), None, self.out.width(), &look)),
             }
         }
         self.hub.shut_down().await;

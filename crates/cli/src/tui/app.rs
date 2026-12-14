@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agentcore::guard::{Answer, ApprovalRequest};
-use agentcore::hub::{EngineState, Hub, RunState, SessionView, UiEvent};
-use agentcore::policy::{Permission, Verdict};
-use agentcore::refusals::Altered;
-use agentcore::settings::Settings;
-use agentcore::store::{Item, ItemBody, Project, SessionMeta, ToolState};
-use agentcore::{app as core_app, library, sandbox, Mode};
+use phobic_core::guard::{Answer, ApprovalRequest};
+use phobic_core::hub::{EngineState, Hub, RunState, SessionView, UiEvent};
+use phobic_core::policy::{Permission, Verdict};
+use phobic_core::refusals::{Altered, Stance};
+use phobic_core::settings::Settings;
+use phobic_core::store::{Item, ItemBody, Project, SessionMeta, ToolState};
+use phobic_core::{app as core_app, library, sandbox, Mode};
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -155,6 +155,8 @@ pub struct App {
     pub altered: Option<Altered>,
     /// There is an abliteration file for the model in use, so the refusal switch really does something
     pub switchable: bool,
+    /// The strength that the abliteration file is meant to be used with
+    pub recommended: Option<f32>,
     pub ready: bool,
     pub held: Option<bool>,
 
@@ -262,7 +264,7 @@ impl App {
     fn new(caps: Caps, tx: UnboundedSender<Msg>) -> Result<App> {
         let settings = Settings::load();
         let now = Instant::now();
-        let dir = agentcore::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?);
+        let dir = phobic_core::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?);
         let mut app = App {
             caps,
             screen: Screen::open(caps)?,
@@ -280,6 +282,7 @@ impl App {
             model: String::new(),
             altered: None,
             switchable: false,
+            recommended: None,
             ready: false,
             held: None,
             above: vec![],
@@ -306,7 +309,7 @@ impl App {
             job: None,
             toast: None,
             waiting: vec![],
-            mind: Mind::new(agentcore::store::now_ms() as u32),
+            mind: Mind::new(phobic_core::store::now_ms() as u32),
             eye: Eye::new(20, false, "…"),
             flow: Flow::default(),
             start: now,
@@ -327,7 +330,7 @@ impl App {
         };
         app.dress();
         let name = app.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        app.screen.title(&format!("{} · {name}", crate::brand::NAME));
+        app.screen.title(&format!("{} · {name}", crate::brand::TITLE));
         if app.moves() && app.screen.height >= 20 && app.screen.width >= 70 {
             app.intro = Some(now);
         } else {
@@ -335,7 +338,7 @@ impl App {
             app.say(b);
         }
         let t = app.now();
-        app.mind.view(false, t);
+        app.mind.view(Stance::Unknown, t);
         Ok(app)
     }
 
@@ -357,7 +360,7 @@ impl App {
     /// Takes the look and the eye from the settings.
     pub fn dress(&mut self) {
         let fx = &self.settings.effects;
-        let light = std::env::var("COLORFGBG").is_ok_and(|v| v.rsplit(';').next().is_some_and(|b| matches!(b, "7" | "15"))) || std::env::var("AGENT_BACKGROUND").is_ok_and(|v| v == "light");
+        let light = std::env::var("COLORFGBG").is_ok_and(|v| v.rsplit(';').next().is_some_and(|b| matches!(b, "7" | "15"))) || phobic_core::paths::var("BACKGROUND").is_some_and(|v| v == "light");
         let theme = themes::named(&fx.scheme).or_else(|| themes::named(if light { "whitegold" } else { "blackmoney" }));
         self.look = match theme {
             Some(t) if fx.theme && self.caps.depth > super::style::Depth::Basic => t.look(light),
@@ -383,7 +386,7 @@ impl App {
         self.dirty = true;
     }
     pub fn error(&mut self, e: &anyhow::Error) {
-        let l = view::notice(agentcore::store::Level::Error, &format!("{e:#}"), None, self.width(), &self.look);
+        let l = view::notice(phobic_core::store::Level::Error, &format!("{e:#}"), None, self.width(), &self.look);
         self.say(l);
         let now = self.now();
         self.mind.show(Mood::Failed, now);
@@ -458,7 +461,7 @@ impl App {
                 let external = !s.engine_url.trim().is_empty();
                 a.model = if external { if s.engine_model.is_empty() { "your own engine".into() } else { s.engine_model.clone() } } else { st.model_name.clone().unwrap_or_default() };
                 (a.ready, a.held, a.settings) = (st.ready, Some(held), s);
-                (a.switchable, a.mind.can) = (st.profile.is_some(), st.profile.is_some());
+                (a.switchable, a.recommended) = (st.profile.is_some(), st.profile.as_ref().map(|p| p.recommended));
                 // which model another engine has shows when it is connected
                 if !external || !matches!(a.engine, EngineState::Ready { .. }) {
                     a.came_without(st.altered);
@@ -474,9 +477,13 @@ impl App {
         if let Mode::Unrestricted(s) = self.mode { Some(s).filter(|_| self.switchable) } else { None }
     }
 
+    /// What the refusal switch really is at
+    pub fn stance(&self) -> Stance {
+        Stance::of(self.mode, self.recommended, self.altered.is_some(), !self.model.is_empty() && self.settings.engine_url.trim().is_empty())
+    }
+
     /// The model in use came without (most of) its refusals, or not.
     pub fn came_without(&mut self, x: Option<Altered>) {
-        self.mind.loose = x.is_some();
         self.altered = x;
     }
 
@@ -591,7 +598,7 @@ impl App {
                     let l = Line::of("· ", a.look.dim()).add(format!("Loading {}: {}", a.model, n.words()), a.look.dim());
                     a.say(l.wrap(a.width(), 2));
                     if n.tight() {
-                        let l = view::notice(agentcore::store::Level::Warning, &n.plan.note, None, a.width(), &a.look);
+                        let l = view::notice(phobic_core::store::Level::Warning, &n.plan.note, None, a.width(), &a.look);
                         a.say(l);
                     }
                 }
@@ -709,7 +716,7 @@ impl App {
                 let how = if *external { "connected".into() } else if *seconds < 0.05 { format!("shared with the app that is open, {context} tokens") } else { format!("ready in {seconds:.1} s, {}, {context} tokens", report::place(*placement)) };
                 self.say(Line::of("· ", look.dim()).add(format!("{model}: {how}"), look.dim()).wrap(self.width(), 2));
                 self.stepped = true;
-                if matches!(placement, agentcore::engine::Placement::Split | agentcore::engine::Placement::Cpu | agentcore::engine::Placement::Experts) && !external {
+                if matches!(placement, phobic_core::engine::Placement::Split | phobic_core::engine::Placement::Cpu | phobic_core::engine::Placement::Experts) && !external {
                     self.say(Line::of("  ", look.dim()).add(note.clone(), look.s(look.need)).wrap(self.width(), 2));
                 }
             }
@@ -1073,7 +1080,7 @@ impl App {
         }
         if !self.ready && self.held.is_some() {
             self.input.set(&t);
-            let l = view::notice(agentcore::store::Level::Warning, "No model is set up yet, so nobody can answer. /models shows what fits this computer and downloads one after you agree. Or connect an engine that is already running: /engine http://127.0.0.1:1234", None, self.width(), &self.look);
+            let l = view::notice(phobic_core::store::Level::Warning, "No model is set up yet, so nobody can answer. /models shows what fits this computer and downloads one after you agree. Or connect an engine that is already running: /engine http://127.0.0.1:1234", None, self.width(), &self.look);
             return self.say(l);
         }
         if let Err(e) = ops::fit_for_work(&self.dir) {
@@ -1198,6 +1205,7 @@ impl App {
         self.zap.take_if(|since| since.elapsed() > super::draw::ZAP);
         let eye = self.settings.effects.eye;
         self.mind.job = self.job.as_ref().map(|j| (if j.bytes { Mood::Fetching } else if j.total == 0 { Mood::Probing } else { Mood::Operating }, if j.total > 0 { j.done as f32 / j.total as f32 } else { 0.0 }));
+        self.mind.turn(self.stance(), t);
         let wait = if eye || self.settings.effects.line {
             let (caret, pen, middle, wide) = (self.caret, self.pen, self.eye.cols as f32 / 2.0 + 1.0, self.width() as f32 * 0.42);
             let track = self.settings.effects.track;

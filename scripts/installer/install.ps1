@@ -8,7 +8,9 @@
 #   - the program, in %LOCALAPPDATA%\Programs
 #   - the command line: its folder on your PATH.  The desktop app: an entry in the start menu
 #   - an entry in Windows' list of installed apps
-# Your sessions, settings and models are in %LOCALAPPDATA%\LocalCodingAgent. Neither installing nor removing touches them.
+# Your sessions, settings and models are in %LOCALAPPDATA%\PHOBIC. Neither installing nor removing touches them.
+# Before it was called PHOBIC, it was installed as `agent` or `Local Coding Agent`: such an installation is replaced, its
+# data is used where it is, and the command `agent` goes on working.
 param(
     [string]$To = '',
     [switch]$Remove,
@@ -34,7 +36,7 @@ function Save-Path($list) {
     New-Item "$Hive\Environment" -Force:$false -ErrorAction SilentlyContinue | Out-Null
     Set-ItemProperty "$Hive\Environment" Path ($list -join ';') -Type ExpandString
     # open programs are told that something changed
-    if ($Hive -eq 'HKCU:') { [Environment]::SetEnvironmentVariable('AGENT_INSTALL', $null, 'User') }
+    if ($Hive -eq 'HKCU:') { [Environment]::SetEnvironmentVariable('PHOBIC_INSTALL', $null, 'User') }
 }
 # read as it is stored: parts such as %USERPROFILE% in it stay what they are
 function Get-OtherPaths {
@@ -45,12 +47,15 @@ function Get-OtherPaths {
 function Get-Running { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$To\", 'OrdinalIgnoreCase') }) }
 # the folder with your data: named in a file beside the command line, or the usual one
 function Get-Data {
-    $named = Join-Path $To 'agent.home'
+    $named = Join-Path $To 'phobic.home'
     if (Test-Path $named) { return (Get-Content $named -Raw).Trim() }
-    return Join-Path $env:LOCALAPPDATA 'LocalCodingAgent'
+    $new, $old = 'PHOBIC', 'LocalCodingAgent' | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ }
+    $holds = { param($d) (Test-Path "$d\settings.json") -or (Test-Path "$d\history.db") }
+    if (-not (& $holds $new) -and (& $holds $old)) { return $old }
+    return $new
 }
 function Get-Other {
-    $id = if ($it.id -eq 'agent-cli') { 'agent-desktop' } else { 'agent-cli' }
+    $id = if ($it.id -eq 'phobic-cli') { 'phobic-desktop' } else { 'phobic-cli' }
     return Get-ItemProperty "$apps\$id" -ErrorAction SilentlyContinue
 }
 
@@ -64,7 +69,7 @@ if ($Remove) {
     $data = Get-Data
     if ((Test-Path (Join-Path $data 'sandbox\config.json')) -and -not (Get-Other)) {
         Say 'Its sandbox is still set up: two hidden Windows accounts and their firewall rules.' Yellow
-        $how = if ($it.id -eq 'agent-cli') { 'agent sandbox remove' } else { 'Protection > Remove the sandbox, in the app' }
+        $how = if ($it.id -eq 'phobic-cli') { 'phobic sandbox remove' } else { 'Protection > Remove the sandbox, in the app' }
         Say "To remove those as well, stop here and do this first: $how"
         if (-not (Ask 'Go on and leave them?')) { Say 'Nothing was removed.'; return }
     }
@@ -72,7 +77,7 @@ if ($Remove) {
     if ($link -and (Test-Path $link)) { Remove-Item $link }
     Remove-Item "$apps\$($it.id)" -Recurse -ErrorAction SilentlyContinue
     # only what was installed: a folder you chose yourself may hold other things
-    foreach ($f in @($it.files) + 'agent.home', "$($it.exe).old", 'setup.json', 'install.ps1') { Remove-Item (Join-Path $To $f) -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($f in @($it.files) + 'phobic.home', 'agent.cmd', "$($it.exe).old", 'setup.json', 'install.ps1') { Remove-Item (Join-Path $To $f) -Recurse -Force -ErrorAction SilentlyContinue }
     if ((Test-Path $To) -and -not (Get-ChildItem $To -Force)) { Remove-Item $To }
     Say 'Removed.' Green
     if (Get-Other) { Say 'The other program stays as it is.' }
@@ -118,7 +123,31 @@ if ($here.TrimEnd('\') -ne $To) {
     Get-ChildItem $To -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
     Get-ChildItem $To -Filter "$($it.exe)*.old" | Remove-Item -Force -ErrorAction SilentlyContinue
 }
-if ($it.path) { Save-Path (@(Get-OtherPaths) + $To) }
+# ------------------------------------------------------------------ from before the name
+# returns where an older installation is, or nothing
+function Get-Former {
+    $place = (Get-ItemProperty "$apps\$($it.was.id)" -ErrorAction SilentlyContinue).InstallLocation
+    foreach ($d in $place, (Join-Path $env:LOCALAPPDATA "Programs\$($it.was.folder)")) {
+        if ($d -and $d.TrimEnd('\') -ne $To -and (Test-Path (Join-Path $d $it.was.exe))) { return $d.TrimEnd('\') }
+    }
+}
+$former = if ($it.was) { Get-Former }
+if ($former) {
+    $named = Join-Path $former 'agent.home'
+    if ((Test-Path $named) -and -not (Test-Path (Join-Path $To 'phobic.home'))) { Copy-Item $named (Join-Path $To 'phobic.home') }
+    if ($it.path) { Set-Content (Join-Path $To 'agent.cmd') "@`"%~dp0$($it.exe)`" %*" -Encoding ascii }
+    $open = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$former\", 'OrdinalIgnoreCase') })
+    if ($open) { Say "The old version in $former is still open. Close it and install once more to remove it." Yellow }
+    else {
+        $list = try { (Get-Content (Join-Path $former 'setup.json') -Raw -ErrorAction Stop | ConvertFrom-Json).files } catch { 'tools', 'profiles', 'packages', 'abl.cmd', 'MANUAL.md', 'LICENCES.txt' }
+        foreach ($f in @($list) + $it.was.exe, "$($it.was.exe).old", 'agent.home', 'setup.json', 'install.ps1') { Remove-Item (Join-Path $former $f) -Recurse -Force -ErrorAction SilentlyContinue }
+        if ((Test-Path $former) -and -not (Get-ChildItem $former -Force)) { Remove-Item $former }
+        Remove-Item "$apps\$($it.was.id)" -Recurse -ErrorAction SilentlyContinue
+        if ($it.was.shortcut) { Remove-Item (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\$($it.was.shortcut).lnk") -ErrorAction SilentlyContinue }
+        Say 'It replaces the version from before it was called PHOBIC. Your sessions, settings and models are the same.'
+    }
+}
+if ($it.path) { Save-Path (@(Get-OtherPaths | Where-Object { -not $former -or $_.TrimEnd('\') -ne $former }) + $To) }
 if ($link) {
     New-Item -ItemType Directory -Force (Split-Path $link) | Out-Null
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut($link)

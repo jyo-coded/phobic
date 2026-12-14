@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use agentcore::hub::{EngineState, RunState};
-use agentcore::policy::Permission;
-use agentcore::store::ItemBody;
+use phobic_core::hub::{EngineState, RunState};
+use phobic_core::policy::Permission;
+use phobic_core::store::ItemBody;
 
 use super::app::{App, Flow};
 use super::eye::{self, Eye, Pose};
@@ -62,8 +62,8 @@ impl Reader {
     pub fn over(&self) -> bool {
         self.since.elapsed() > self.step * self.words.len() as u32 + AWAY + Duration::from_millis(500)
     }
-    /// The lines around the word it is at, and the column of that word
-    fn draw(&self, most: usize, vanish: bool, look: &Look) -> (Vec<Line>, f32) {
+    /// The lines around the word it is at, and the column of that word. `light`: the colour of what the eye looks at
+    fn draw(&self, most: usize, vanish: bool, light: Ink, look: &Look) -> (Vec<Line>, f32) {
         let (at, t) = (self.word(), self.since.elapsed());
         let (row, col, _) = self.words.get(at).or(self.words.last()).copied().unwrap_or_default();
         let from = row.saturating_sub(most * 2 / 3).min(self.lines.len().saturating_sub(most));
@@ -74,15 +74,15 @@ impl Reader {
                 let read = self.step * i as u32;
                 for k in *first..(*first + *len).min(cells.len()) {
                     if i == at {
-                        cells[k].1 = Style::new(look.ember).bold().reverse();
+                        cells[k].1 = Style::new(light).bold().reverse();
                     } else if i < at && vanish {
                         let gone = t.saturating_sub(read);
                         if gone < AWAY {
                             cells[k] = ('·', look.s(look.line));
                         } else if gone < AWAY + Duration::from_millis(220) {
-                            cells[k] = (noise(k + n, t.as_millis() / 60), Style::new(look.ember));
+                            cells[k] = (noise(k + n, t.as_millis() / 60), Style::new(light));
                         } else if gone < AWAY + Duration::from_millis(700) {
-                            cells[k].1 = Style::new(look.ember);
+                            cells[k].1 = Style::new(light);
                         }
                     } else if i < at {
                         cells[k].1 = look.dim();
@@ -105,8 +105,12 @@ impl App {
             Tone::Ok => self.look.ok,
             Tone::Need => self.look.need,
             Tone::Bad => self.look.bad,
-            Tone::Ember => self.look.ember,
+            Tone::Flare => eye::colour(self.mind.stance).flare(self.look.light),
         }
+    }
+    /// The colour of what comes from the eye
+    fn light(&self) -> Ink {
+        eye::colour(self.mind.stance).light(self.look.light)
     }
 
     /// The name burns like the iris: bright at the top, dark at the bottom
@@ -162,9 +166,9 @@ impl App {
         let open = ease(0.28, 0.5) * 0.66;
         let blink = if (0.8..0.88).contains(&t) { 0.1 } else { 1.0 };
         let look_at = if t < 0.6 { -0.55 * ease(0.42, 0.52) } else { -0.55 + 0.55 * ease(0.6, 0.72) };
-        let p = Pose { here: ease(0.0, 0.34), lid: open * blink, open, x: look_at, y: 0.05, pupil: 0.5 - 0.36 * ease(0.3, 0.62), fire: 0.6 + 0.7 * ease(0.3, 0.6), spin: t * 1.5, ..Pose::default() };
+        let p = Pose { here: ease(0.0, 0.34), lid: open * blink, open, x: look_at, y: 0.05, pupil: 0.5 - 0.36 * ease(0.3, 0.62), fire: 0.6 + 0.7 * ease(0.3, 0.6), spin: t * 1.5, green: self.mind.pose.green, grey: self.mind.pose.grey, tint: self.mind.pose.tint };
         let mut out = vec![Line::new()];
-        out.extend(big.draw(&p, self.look.ember, &self.look, self.caps.depth).into_iter().map(|l| Line::of("  ", Style::default()).join(l)));
+        out.extend(big.draw(&p, self.tone(), &self.look, self.caps.depth).into_iter().map(|l| Line::of("  ", Style::default()).join(l)));
         let settled = ease(0.35, 0.95);
         for l in self.banner() {
             let n = l.width().max(1);
@@ -253,7 +257,7 @@ impl App {
                 self.reader = None;
                 self.mind.along = false;
             } else if room > 4 {
-                let (lines, col) = r.draw(room.min(18) - 2, self.settings.effects.replay, &look);
+                let (lines, col) = r.draw(room.min(18) - 2, self.settings.effects.replay, self.light(), &look);
                 self.pen = col;
                 out.push(Line::new());
                 out.extend(lines);
@@ -476,7 +480,7 @@ impl App {
         let look = self.look;
         let mut l = Line::of(" ", Style::default());
         if self.settings.effects.eye && (self.screen.height < self.eye.rows + 12 || w < self.eye.cols + 34) {
-            l = l.join(eye::small(&self.mind.pose, self.tone(), &look)).add(" ", Style::default());
+            l = l.join(eye::small(&self.mind.pose, self.tone(), self.light(), &look)).add(" ", Style::default());
         }
         if self.settings.effects.line {
             let (mode, words) = self.mind.mood.words();

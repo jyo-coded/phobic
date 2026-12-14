@@ -18,20 +18,22 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { throw 'the interface could not be built' }
     Pop-Location
     Push-Location $root
-    cargo build --release -p agent-cli -p agent-desktop -p agent-sandbox
+    cargo build --release -p phobic-cli -p phobic-desktop -p phobic-sandbox
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     Pop-Location
 }
 
 New-Item -ItemType Directory -Force $dist, "$dist\profiles", "$dist\tools", "$dist\home\engines", "$dist\home\models", "$dist\home\profiles", "$dist\home\logs" | Out-Null
-foreach ($exe in 'agent.exe', 'agent-desktop.exe') {
+# the programs from before the product had its name; one that is open goes on until it is closed
+foreach ($f in 'agent.exe', 'agent.exe.old', 'agent-desktop.exe', 'agent-desktop.exe.old') { Remove-Item (Join-Path $dist $f) -ErrorAction SilentlyContinue }
+foreach ($exe in 'phobic.exe', 'phobic-desktop.exe') {
     $to = Join-Path $dist $exe
     Remove-Item "$to.old" -ErrorAction SilentlyContinue
     # A running program can't be replaced, but moved aside: it goes on as it is until it is closed
     try { Copy-Item "$root\target\release\$exe" $to -Force } catch { Move-Item $to "$to.old" -Force; Copy-Item "$root\target\release\$exe" $to; Write-Host "$exe is running: the new one is used after the next start" }
 }
 Copy-Item "$root\assets\profiles\*" "$dist\profiles\" -Force
-Copy-Item "$root\target\release\agent-sandbox.exe" "$dist\tools\" -Force
+Copy-Item "$root\target\release\phobic-sandbox.exe" "$dist\tools\" -Force
 # optional packages, to install from Settings. Only the ones this build knows
 New-Item -ItemType Directory -Force "$dist\packages" | Out-Null
 Remove-Item "$dist\packages\*.zip"
@@ -41,7 +43,7 @@ if (Test-Path "$root\.dev\build\capture.exe") {
     New-Item -ItemType Directory -Force "$dist\tools" | Out-Null
     Copy-Item "$root\.dev\build\capture.exe" "$dist\tools\" -Force
 }
-Set-Content "$dist\abl.cmd" '@"%~dp0agent.exe" abl %*' -Encoding ascii
+Set-Content "$dist\abl.cmd" '@"%~dp0phobic.exe" abl %*' -Encoding ascii
 Set-Content -Path "$dist\portable" -Value 'Keep all data in .\home next to the app.' -Encoding utf8
 
 if ($SeedDev) {
@@ -67,4 +69,4 @@ if ($SeedDev) {
     }
 }
 Get-ChildItem $dist | Format-Table Name, Length -AutoSize
-Write-Host "Portable app ready in $dist. Start agent-desktop.exe, or run agent.exe in a terminal."
+Write-Host "Portable app ready in $dist. Start phobic-desktop.exe, or run phobic.exe in a terminal."

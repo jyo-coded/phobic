@@ -474,6 +474,11 @@ context: number,
  */
 effects: Effects, };
 
+/**
+ * What the refusal switch really is at, for whoever shows it. The colour of the eye follows this and nothing else.
+ */
+export type Stance = "on" | "off" | "stronger" | "unknown";
+
 export type Status = { home: string, engine_installed: boolean, purpose: string | null, hardware_consent: boolean, model: string | null, model_name: string | null, model_installed: boolean, profile: Profile | null, 
 /**
  * The model came without (most of) its refusals: nothing can switch them on

@@ -1,5 +1,5 @@
 //! Runs a program in a terminal of its own, presses keys and saves what the screen shows, for looking at it and for
-//! pictures: cargo run -p agent-cli --example shot -- 110x36 out/prefix program args… < steps
+//! pictures: cargo run -p phobic-cli --example shot -- 110x36 out/prefix program args… < steps
 //! Steps, one in each line: `wait 500`, `type text`, `key enter`, `until text`, `shot name`, `size 80x24`.
 use std::io::{BufRead, Read, Write};
 use std::sync::{Arc, Mutex};

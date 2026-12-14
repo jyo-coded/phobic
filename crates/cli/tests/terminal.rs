@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde_json::{json, Value};
 
-const AGENT: &str = env!("CARGO_BIN_EXE_agent");
+const PHOBIC: &str = env!("CARGO_BIN_EXE_phobic");
 
 // -------------------------------------------------------------------- the stand-in
 
@@ -107,7 +107,7 @@ impl Lab {
     }
     fn with(model: &'static str, settings: Value) -> Lab {
         static N: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!("agent-cli-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!("phobic-cli-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let (home, project) = (dir.join("home"), dir.join("project"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&project).unwrap();
@@ -132,7 +132,7 @@ impl Lab {
     }
     /// Without a terminal, as in a script
     fn piped(&self, args: &[&str]) -> std::process::Output {
-        std::process::Command::new(AGENT).args(args).current_dir(&self.project).env("AGENT_HOME", &self.home).env_remove("NO_COLOR").stdin(std::process::Stdio::null()).output().unwrap()
+        std::process::Command::new(PHOBIC).args(args).current_dir(&self.project).env("PHOBIC_HOME", &self.home).env_remove("NO_COLOR").stdin(std::process::Stdio::null()).output().unwrap()
     }
     fn start(&self, size: (u16, u16), args: &[&str], env: &[(&str, &str)]) -> Screen {
         Screen::start(&self.home, &self.project, size, args, env)
@@ -155,13 +155,13 @@ struct Screen {
 impl Screen {
     fn start(home: &Path, project: &Path, (cols, rows): (u16, u16), args: &[&str], env: &[(&str, &str)]) -> Screen {
         let pair = native_pty_system().openpty(PtySize { cols, rows, pixel_width: 0, pixel_height: 0 }).unwrap();
-        let mut c = CommandBuilder::new(AGENT);
+        let mut c = CommandBuilder::new(PHOBIC);
         c.args(args);
         c.cwd(project);
-        c.env("AGENT_HOME", home);
+        c.env("PHOBIC_HOME", home);
         c.env("TERM", "xterm-256color");
         c.env("LANG", "C.UTF-8");
-        for k in ["NO_COLOR", "CI", "WT_SESSION", "AGENT_ASCII", "AGENT_NO_MOTION"] {
+        for k in ["NO_COLOR", "CI", "WT_SESSION", "PHOBIC_ASCII", "PHOBIC_NO_MOTION"] {
             c.env_remove(k);
         }
         for (k, v) in env {
@@ -448,7 +448,7 @@ fn what_is_pasted_is_not_sent() {
 #[test]
 fn no_colour_no_motion_ascii() {
     let lab = Lab::new(json!({}));
-    let s = lab.start((100, 40), &["--ascii"], &[("NO_COLOR", "1"), ("AGENT_NO_MOTION", "1")]);
+    let s = lab.start((100, 40), &["--ascii"], &[("NO_COLOR", "1"), ("PHOBIC_NO_MOTION", "1")]);
     s.until("what should it do?");
     s.send("SHOW");
     s.until("def f(x):");
@@ -481,7 +481,7 @@ fn in_a_script() {
     let out = lab.piped(&["run", "--ask", "WRITE"]);
     assert!(lab.file("new.txt").is_none(), "{}", String::from_utf8_lossy(&out.stdout));
 
-    for (args, want) in [(&["help"][..], "agent run"), (&["status"], "version"), (&["theme"], "velvetnight"), (&["policy"], "The guard checks every step"), (&["proxy"], "/proxy allow"), (&["guard"], "write_file"), (&["sessions"], "SHOW the files"), (&["settings", "context"], "Automatic"), (&["help", "abl"], "never changed"), (&["--version"], "agent ")] {
+    for (args, want) in [(&["help"][..], "phobic run"), (&["status"], "version"), (&["theme"], "velvetnight"), (&["policy"], "The guard checks every step"), (&["proxy"], "/proxy allow"), (&["guard"], "write_file"), (&["sessions"], "SHOW the files"), (&["settings", "context"], "Automatic"), (&["help", "abl"], "never changed"), (&["--version"], "phobic ")] {
         let out = lab.piped(args);
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(out.status.success() && text.contains(want) && !text.contains('\x1b'), "{args:?}: {text}\n{}", String::from_utf8_lossy(&out.stderr));
@@ -521,7 +521,7 @@ fn unknown_words_are_explained() {
     s.send("/mode off");
     s.until("needs the built-in engine");
     // a command explains itself, also outside of a session
-    for (args, has) in [(&["abl", "--help"][..], "abl import <file>"), (&["models", "-h"], "agent models"), (&["run", "--help"], "agent run")] {
+    for (args, has) in [(&["abl", "--help"][..], "abl import <file>"), (&["models", "-h"], "phobic models"), (&["run", "--help"], "phobic run")] {
         let o = lab.piped(args);
         assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains(has), "{args:?}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     }

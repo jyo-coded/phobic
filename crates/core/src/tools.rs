@@ -240,7 +240,7 @@ impl Tools {
     }
 
     async fn fetch(&self, start: &str) -> ToolOutput {
-        let client = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(30)).user_agent("Mozilla/5.0 (local-coding-agent)").build() {
+        let client = match reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(30)).user_agent("Mozilla/5.0 (phobic)").build() {
             Ok(c) => c,
             Err(e) => return err(e.to_string()),
         };

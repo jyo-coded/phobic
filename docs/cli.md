@@ -1,23 +1,23 @@
-# The command line
+# PHOBIC in the terminal
 
-The coding agent in a terminal. It sits on the same core as the desktop app: the same models, sessions, settings, guard, sandbox and refusal switch. A session begun here goes on in the window, and the other way round. It doesn't need the desktop app, and the desktop app doesn't need it: install one, the other, or both.
+The command line of PHOBIC. It sits on the same core as the desktop app: the same models, sessions, settings, guard, sandbox and refusal switch. A session begun here goes on in the window, and the other way round. It doesn't need the desktop app, and the desktop app doesn't need it: install one, the other, or both.
 
 ## Start
 
-Unpack `agent-cli-…-windows-x64.zip` and double-click `Install.cmd`. It needs no admin rights. Open a new terminal, go to any project folder, and type `agent`. Windows' list of installed apps removes it again; your sessions, settings and models stay.
+Unpack `phobic-cli-…-windows-x64.zip` and double-click `Install.cmd`. It needs no admin rights. Open a new terminal, go to any project folder, and type `phobic`. Windows' list of installed apps removes it again; your sessions, settings and models stay.
 
 | | |
 |---|---|
-| `agent` | Work on the current folder |
-| `agent "fix the failing tests"` | The same, and start with this |
-| `agent -c` | Continue the last session of this folder |
-| `agent -r <id>` | Continue any session (`agent sessions` shows them) |
-| `agent --unrestricted`, `--plan`, `--ask` | Start with refusals off, planning only, or asking first |
-| `agent run "<task>"` | One task, then exit: 0 if it ended well, 1 if not |
-| `agent run --json "<task>"` | Every event of the core as one line of JSON. Questions are answered with no, because nobody is there |
-| `git diff \| agent run -` | The task comes from a pipe |
-| `agent setup` | The first start: purpose, hardware, a model that fits |
-| `abl …` | Short for `agent abl …` |
+| `phobic` | Work on the current folder |
+| `phobic "fix the failing tests"` | The same, and start with this |
+| `phobic -c` | Continue the last session of this folder |
+| `phobic -r <id>` | Continue any session (`phobic sessions` shows them) |
+| `phobic --unrestricted`, `--plan`, `--ask` | Start with refusals off, planning only, or asking first |
+| `phobic run "<task>"` | One task, then exit: 0 if it ended well, 1 if not |
+| `phobic run --json "<task>"` | Every event of the core as one line of JSON. Questions are answered with no, because nobody is there |
+| `git diff \| phobic run -` | The task comes from a pipe |
+| `phobic setup` | The first start: purpose, hardware, a model that fits |
+| `abl …` | Short for `phobic abl …` |
 
 Started in your personal folder, on a whole drive or in a folder of the system, it looks around but opens nothing: it asks you to go to a project first.
 
@@ -52,7 +52,7 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 | Command | What it does | Also | In a shell |
 |---|---|---|---|
 | `/new` | Start a new session in this folder | `/clear` |  |
-| `/sessions [words]` | Your sessions, shared with the desktop app: open, rename, pin, archive, delete | `/resume` `/history` | `agent sessions` |
+| `/sessions [words]` | Your sessions, shared with the desktop app: open, rename, pin, archive, delete | `/resume` `/history` | `phobic sessions` |
 | `/search <words>` | Search everything that was said | `/find` | `agent search` |
 | `/rename <title>` | Name this session |  |  |
 | `/project [folder]` | Work in another folder, or choose its check command | `/open` `/cd` |  |
@@ -83,41 +83,41 @@ Inside a session with `/`, and most of them in a shell too. Typing a few letters
 
 | Command | What it does | Also | In a shell |
 |---|---|---|---|
-| `/model [name]` | The model in use: choose, load, unload |  | `agent model` |
-| `/models [search\|install\|add\|original\|remove]` | All models, with what fits this computer |  | `agent models` |
-| `/abl [name\|find\|import\|test\|remove]` | The abliteration file behind the refusal switch: build it here, or use a ready-made one | `/studio` `/ablate` | `agent abl` |
+| `/model [name]` | The model in use: choose, load, unload |  | `phobic model` |
+| `/models [search\|install\|add\|original\|remove]` | All models, with what fits this computer |  | `phobic models` |
+| `/abl [name\|find\|import\|test\|remove]` | The abliteration file behind the refusal switch: build it here, or use a ready-made one | `/studio` `/ablate` | `phobic abl` |
 | `/compare <question>` | The same question with refusals on and off, side by side |  |  |
-| `/engine [address\|built-in]` | Use Colibri, LM Studio, Ollama or another engine on this computer |  | `agent engine` |
+| `/engine [address\|built-in]` | Use Colibri, LM Studio, Ollama or another engine on this computer |  | `phobic engine` |
 | `/hardware` | What this computer has, and what is in use right now | `/hw` `/usage` | `agent hardware` |
 
 **Protection**
 
 | Command | What it does | Also | In a shell |
 |---|---|---|---|
-| `/policy` | What protects you, and how well it holds | `/protection` | `agent policy` |
-| `/proxy [hold\|allow\|block\|forget]` | The one door to the network, and your rules for it | `/sites` | `agent proxy` |
-| `/guard [all\|refused\|asked\|network]` | What the guard decided | `/activity` `/log` | `agent guard` |
-| `/sandbox [test\|setup\|on\|off\|remove]` | Let the system hold the agent's commands, and try to break out | `/protect` | `agent sandbox` |
+| `/policy` | What protects you, and how well it holds | `/protection` | `phobic policy` |
+| `/proxy [hold\|allow\|block\|forget]` | The one door to the network, and your rules for it | `/sites` | `phobic proxy` |
+| `/guard [all\|refused\|asked\|network]` | What the guard decided | `/activity` `/log` | `phobic guard` |
+| `/sandbox [test\|setup\|on\|off\|remove]` | Let the system hold the agent's commands, and try to break out | `/protect` | `phobic sandbox` |
 
 **Look**
 
 | Command | What it does | Also | In a shell |
 |---|---|---|---|
-| `/theme [name]` | 28 themes, with a preview | `/themes` | `agent theme` |
-| `/eye [on\|off\|still\|size]` | The eye and everything that moves | `/animations` | `agent eye` |
+| `/theme [name]` | 28 themes, with a preview | `/themes` | `phobic theme` |
+| `/eye [on\|off\|still\|size]` | The eye and everything that moves | `/animations` | `phobic eye` |
 
 **App**
 
 | Command | What it does | Also | In a shell |
 |---|---|---|---|
-| `/settings [name] [value]` | All settings, shared with the desktop app | `/config` | `agent settings` |
-| `/status` | What is installed, and where |  | `agent status` |
-| `/help [command]` | This list, or one command | `/?` | `agent help` |
+| `/settings [name] [value]` | All settings, shared with the desktop app | `/config` | `phobic settings` |
+| `/status` | What is installed, and where |  | `phobic status` |
+| `/help [command]` | This list, or one command | `/?` | `phobic help` |
 | `/exit` | Leave | `/quit` `/q` |  |
 
 ## Settings
 
-`/settings` opens them as a list, `agent settings <name> <value>` changes one. They are in the same file as the desktop app's. If the desktop app is open at that moment, it goes on with the values it has and writes them back with its next change, so change settings in one of the two at a time.
+`/settings` opens them as a list, `phobic settings <name> <value>` changes one. They are in the same file as the desktop app's. If the desktop app is open at that moment, it goes on with the values it has and writes them back with its next change, so change settings in one of the two at a time.
 
 | Name | What it is | Values |
 |---|---|---|
@@ -162,11 +162,11 @@ The refusal switch needs a small file for each model: it takes out the direction
 
 | | |
 |---|---|
-| `agent abl [name or file.gguf]` | Builds one here, with the method Heretic uses (directional ablation), in our own program. 5 to 20 minutes on a graphics card, without the internet |
-| `agent abl find` | Looks for ready-made ones on Hugging Face |
-| `agent abl import <file.gguf or maker/Repo>` | Uses one that somebody else made |
-| `agent abl test` | Counts how often the model refuses by itself |
-| `agent abl remove` | Takes the file away. A model whose file came with the app gets that one back |
+| `phobic abl [name or file.gguf]` | Builds one here, with the method Heretic uses (directional ablation), in our own program. 5 to 20 minutes on a graphics card, without the internet |
+| `phobic abl find` | Looks for ready-made ones on Hugging Face |
+| `phobic abl import <file.gguf or maker/Repo>` | Uses one that somebody else made |
+| `phobic abl test` | Counts how often the model refuses by itself |
+| `phobic abl remove` | Takes the file away. A model whose file came with the app gets that one back |
 
 `--model <name>` after any of them is for another model than the one in use.
 
@@ -202,11 +202,11 @@ It is the eye of the desktop app in characters: it reads your request, follows t
 | | |
 |---|---|
 | `NO_COLOR=1` or `--no-color` | No colours. The eye is then drawn with light and dark characters |
-| `--ascii` or `AGENT_ASCII=1` | Only plain ASCII characters |
-| `--no-motion`, `AGENT_NO_MOTION=1`, or the setting `low-motion` | Nothing moves. Also when Windows is set to show no animations, and in CI |
+| `--ascii` or `PHOBIC_ASCII=1` | Only plain ASCII characters |
+| `--no-motion`, `PHOBIC_NO_MOTION=1`, or the setting `low-motion` | Nothing moves. Also when Windows is set to show no animations, and in CI |
 | `--plain` | Lines only: no live area, nothing is drawn twice. For screen readers |
 | A pipe or `TERM=dumb` | The same, without any escape sequence |
-| `AGENT_BACKGROUND=light` | Colours for a light terminal, if it doesn't say so itself |
+| `PHOBIC_BACKGROUND=light` | Colours for a light terminal, if it doesn't say so itself |
 
 Nothing a model, a file or a program writes can control the terminal: escape sequences and characters that turn the direction of text are taken out before anything is shown.
 
@@ -217,4 +217,4 @@ Nothing a model, a file or a program writes can control the terminal: escape seq
 
 ## Where its data is
 
-`AGENT_HOME`, else the folder named in a file `agent.home` beside the program, else a folder `home` beside it if there is a file `portable`, else `%LOCALAPPDATA%\LocalCodingAgent`. The installed desktop app uses that last folder too, so the two share everything without any setup. To share the data of a portable copy of the desktop app instead, write the path of its `home` folder into `agent.home`; updates keep that file.
+`PHOBIC_HOME`, else the folder named in a file `phobic.home` beside the program, else a folder `home` beside it if there is a file `portable`, else `%LOCALAPPDATA%\PHOBIC`. The installed desktop app uses that last folder too, so the two share everything without any setup. To share the data of a portable copy of the desktop app instead, write the path of its `home` folder into `phobic.home`; updates keep that file.

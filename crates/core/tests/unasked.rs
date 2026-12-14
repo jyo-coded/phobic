@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use agentcore::policy::{Action, Permission, Policy, Verdict};
+use phobic_core::policy::{Action, Permission, Policy, Verdict};
 
 /// Each of them changes something, or tries to.
 const CHANGE: &[&str] = &[

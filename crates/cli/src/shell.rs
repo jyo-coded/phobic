@@ -1,13 +1,13 @@
-//! The commands outside of a session: `agent models`, `agent theme ryu`, `agent abl`. They print and ask in plain lines,
+//! The commands outside of a session: `phobic models`, `phobic theme ryu`, `phobic abl`. They print and ask in plain lines,
 //! so they work in scripts too. Whatever is dangerous or expensive needs a yes, or `--yes`.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::Arc;
 
-use agentcore::hub::EngineState;
-use agentcore::library::{self, LibraryModel};
-use agentcore::settings::Settings;
-use agentcore::{app, catalog, engine, paths, sandbox};
+use phobic_core::hub::EngineState;
+use phobic_core::library::{self, LibraryModel};
+use phobic_core::settings::Settings;
+use phobic_core::{app, catalog, engine, paths, sandbox};
 use anyhow::{bail, Context, Result};
 
 use crate::settings::{self as table, Rule};
@@ -27,7 +27,7 @@ pub struct Out {
 impl Out {
     pub fn new(caps: Caps) -> Out {
         let s = Settings::load();
-        let light = std::env::var("AGENT_BACKGROUND").is_ok_and(|v| v == "light");
+        let light = phobic_core::paths::var("BACKGROUND").is_some_and(|v| v == "light");
         let theme = themes::named(&s.effects.scheme).filter(|_| s.effects.theme && caps.depth > style::Depth::Basic);
         Out { caps, look: theme.map(|t| t.look(light)).unwrap_or(Look::terminal(light)) }
     }
@@ -126,7 +126,7 @@ pub async fn command(name: &str, args: &[String], out: Out) -> Result<()> {
             _ => bail!("{} proxy [hold on|off] [allow|block|forget <site>]", brand::COMMAND),
         },
         "guard" => {
-            let store = agentcore::store::Store::open(&paths::home().join("history.db"))?;
+            let store = phobic_core::store::Store::open(&paths::home().join("history.db"))?;
             let n = first.parse().unwrap_or(200);
             out.print(&report::events(&store.events(None, None, n)?, report::Show::named(first), w, &look));
         }
@@ -169,7 +169,7 @@ pub async fn command(name: &str, args: &[String], out: Out) -> Result<()> {
             }
         },
         "sessions" | "search" => {
-            let store = agentcore::store::Store::open(&paths::home().join("history.db"))?;
+            let store = phobic_core::store::Store::open(&paths::home().join("history.db"))?;
             let projects = store.projects()?;
             if !all.is_empty() {
                 for h in store.search(&all, 30)? {
@@ -177,7 +177,7 @@ pub async fn command(name: &str, args: &[String], out: Out) -> Result<()> {
                 }
                 return Ok(());
             }
-            let here = agentcore::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?).display().to_string();
+            let here = phobic_core::policy::plain(std::fs::canonicalize(std::env::current_dir()?)?).display().to_string();
             for s in store.sessions()?.iter().filter(|s| s.turns > 0 && !s.archived).take(40) {
                 let p = projects.iter().find(|p| p.id == s.project);
                 let mine = p.is_some_and(|p| p.path.eq_ignore_ascii_case(&here));
@@ -265,7 +265,7 @@ async fn models(name: &str, first: &str, rest: &str, yes: bool, out: Out) -> Res
     }
     Ok(())
 }
-fn choose(m: &LibraryModel, hw: &agentcore::hw::Hardware, out: Out) -> Result<()> {
+fn choose(m: &LibraryModel, hw: &phobic_core::hw::Hardware, out: Out) -> Result<()> {
     let s = library::choose(&m.id)?;
     let n = report::need(&s, hw, Settings::load().context);
     out.ok(format!("{} answers from now on.", m.name));
@@ -311,12 +311,12 @@ async fn abl(words: &str, yes: bool, out: Out) -> Result<()> {
         }
         Wish::Remove(m) => {
             let t = ops::target(&m).await?;
-            let p = agentcore::profile::for_model(&t.sha256).with_context(|| format!("{} has no abliteration file.", t.name))?;
+            let p = phobic_core::profile::for_model(&t.sha256).with_context(|| format!("{} has no abliteration file.", t.name))?;
             if !yes && !out.yes(&format!("Take the abliteration file of {} away?", t.name), false) {
                 bail!("Nothing was removed. --yes does it without a question.");
             }
-            agentcore::profile::remove(&p.model_sha256)?;
-            out.ok(format!("Removed. A copy is kept in {}.", view::path(&agentcore::profile::earlier().display().to_string())));
+            phobic_core::profile::remove(&p.model_sha256)?;
+            out.ok(format!("Removed. A copy is kept in {}.", view::path(&phobic_core::profile::earlier().display().to_string())));
             return Ok(());
         }
         Wish::Test(m) => (vec![], Do::Test(ops::target(&m).await?), "How often does it refuse?"),
@@ -349,7 +349,7 @@ async fn abl(words: &str, yes: bool, out: Out) -> Result<()> {
         bail!("A model is loaded right now, by the desktop app or another session. Unload it there first (/model unload): this needs the GPU for itself.");
     }
     let last = std::sync::Mutex::new(u32::MAX);
-    let sink: agentcore::studio::Sink = Arc::new(move |p: agentcore::studio::Progress| {
+    let sink: phobic_core::studio::Sink = Arc::new(move |p: phobic_core::studio::Progress| {
         let mut l = last.lock().unwrap();
         if *l != p.at {
             *l = p.at;
@@ -402,7 +402,7 @@ impl Do {
     }
 }
 enum Done {
-    File(agentcore::studio::Outcome),
+    File(phobic_core::studio::Outcome),
     Share((f64, Option<f64>)),
 }
 
@@ -507,7 +507,7 @@ pub async fn setup(out: Out) -> Result<()> {
     if !io::stdin().is_terminal() {
         bail!("The setup asks a few questions, so it needs a terminal. Without one: {0} models install <name> --yes", brand::COMMAND);
     }
-    out.print(&[Line::new(), Line::of("Welcome. ", look.s(look.accent).bold()).add("This sets up a coding agent that runs entirely on this computer.", look.text()), Line::new()]);
+    out.print(&[Line::new(), Line::of("Welcome. ", look.s(look.accent).bold()).add("This sets up PHOBIC, a coding agent that runs entirely on this computer.", look.text()), Line::new()]);
     let mut s = Settings::load();
     out.say("What will you mostly use it for?");
     for (i, (_, label)) in catalog::PURPOSES.iter().enumerate() {
@@ -525,7 +525,7 @@ pub async fn setup(out: Out) -> Result<()> {
     if !s.hardware_consent {
         let vram: u64 = out.ask("GPU memory in GB (0 if none) [0]: ").parse().unwrap_or(0);
         hw.ram_mb = out.ask("RAM in GB [16]: ").parse().unwrap_or(16) * 1024;
-        hw.gpus = if vram > 0 { vec![agentcore::hw::Gpu { device: String::new(), name: "GPU".into(), vram_mb: vram * 1024, free_mb: vram * 1000, integrated: false }] } else { vec![] };
+        hw.gpus = if vram > 0 { vec![phobic_core::hw::Gpu { device: String::new(), name: "GPU".into(), vram_mb: vram * 1024, free_mb: vram * 1000, integrated: false }] } else { vec![] };
     }
     let list = library::all(&hw);
     let fits: Vec<_> = list.iter().filter(|m| m.placement.is_some() && !m.yours).take(4).collect();

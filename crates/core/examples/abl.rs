@@ -1,20 +1,20 @@
 //! Runs the measuring, the Studio and the import of a ready-made file on a model file, for development. Everything goes
-//! to the home given by AGENT_HOME, which needs the engine (`engines`).
+//! to the home given by PHOBIC_HOME, which needs the engine (`engines`).
 //!
-//!     cargo run --release -p agentcore --example abl -- test   <model.gguf>
-//!     cargo run --release -p agentcore --example abl -- build  <model.gguf>
-//!     cargo run --release -p agentcore --example abl -- import <model.gguf> <file.gguf>
-//!     cargo run --release -p agentcore --example abl -- fit    <model.gguf> <file.gguf> [out.gguf]      (no engine)
-//!     cargo run --release -p agentcore --example abl -- manners <address>    asks a running llama-server what its template minds
+//!     cargo run --release -p phobic-core --example abl -- test   <model.gguf>
+//!     cargo run --release -p phobic-core --example abl -- build  <model.gguf>
+//!     cargo run --release -p phobic-core --example abl -- import <model.gguf> <file.gguf>
+//!     cargo run --release -p phobic-core --example abl -- fit    <model.gguf> <file.gguf> [out.gguf]      (no engine)
+//!     cargo run --release -p phobic-core --example abl -- manners <address>    asks a running llama-server what its template minds
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use agentcore::app::{self, Footprint};
-use agentcore::gguf::Gguf;
-use agentcore::studio::{self, Progress, Target};
-use agentcore::{abliteration, download};
+use phobic_core::app::{self, Footprint};
+use phobic_core::gguf::Gguf;
+use phobic_core::studio::{self, Progress, Target};
+use phobic_core::{abliteration, download};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -22,7 +22,7 @@ async fn main() -> anyhow::Result<()> {
     if a.first().is_some_and(|w| w == "manners") {
         return manners(&a[1]).await;
     }
-    let (what, model) = (a[0].as_str(), agentcore::policy::plain(std::fs::canonicalize(&a[1])?)); // the engine runs in another folder
+    let (what, model) = (a[0].as_str(), phobic_core::policy::plain(std::fs::canonicalize(&a[1])?)); // the engine runs in another folder
     let started = Instant::now();
     let g = Gguf::open(&model)?;
     let info = g.info();
@@ -76,7 +76,7 @@ async fn main() -> anyhow::Result<()> {
 /// What the chat template behind an address minds, and whether it takes a session in which everything went wrong.
 async fn manners(url: &str) -> anyhow::Result<()> {
     use serde_json::json;
-    let e = agentcore::engine::Engine::connect(url, "", 0).await?;
+    let e = phobic_core::engine::Engine::connect(url, "", 0).await?;
     let call = |id: &str, args: &str| json!({"id": id, "type": "function", "function": {"name": "edit_file", "arguments": args}});
     let session = [
         json!({"role": "system", "content": "s"}),
@@ -91,7 +91,7 @@ async fn manners(url: &str) -> anyhow::Result<()> {
         json!({"role": "assistant", "content": ""}),
         json!({"role": "user", "content": "LAST"}),
     ];
-    let tools = json!({"tools": agentcore::tools::definitions()});
+    let tools = json!({"tools": phobic_core::tools::definitions()});
     let judge = |r: anyhow::Result<String>| match r {
         Ok(p) if ["do it", "FIRST", "SECOND", "STEERED", "LAST"].iter().all(|w| p.contains(w)) => "complete",
         Ok(_) => "something is missing",

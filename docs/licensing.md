@@ -1,4 +1,6 @@
-# Third-party register
+# Licences
+
+**Our own code** is under the [Apache License 2.0](../LICENSE) ([D-038](decisions.md)). What is included of others is named in [NOTICE](../NOTICE). The rest of this page is the register of third parties.
 
 Policy: [D-011](decisions.md#d-011--licensing-policy).
 

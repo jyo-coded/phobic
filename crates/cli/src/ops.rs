@@ -1,15 +1,15 @@
-//! What both ways in do (a session, and `agent <command>`): finding models, preparing a profile build, checking. All of
+//! What both ways in do (a session, and `phobic <command>`): finding models, preparing a profile build, checking. All of
 //! the work itself is the core's, the same the desktop app uses.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agentcore::abliteration::{self, Ready, Source};
-use agentcore::app::{self, Footprint, Plan};
-use agentcore::hw::Hardware;
-use agentcore::library::{self, LibraryModel, Spec};
-use agentcore::refusals::{Altered, Origin};
-use agentcore::{download, engine, gguf, paths, profile, sandbox, studio};
+use phobic_core::abliteration::{self, Ready, Source};
+use phobic_core::app::{self, Footprint, Plan};
+use phobic_core::hw::Hardware;
+use phobic_core::library::{self, LibraryModel, Spec};
+use phobic_core::refusals::{Altered, Origin};
+use phobic_core::{download, engine, gguf, paths, profile, sandbox, studio};
 use anyhow::{bail, Context, Result};
 
 use crate::report::{self, need};
@@ -25,7 +25,7 @@ pub async fn hardware() -> Result<Hardware> {
 /// agent and to the sandbox, so it is refused before anything is touched.
 pub fn fit_for_work(dir: &Path) -> Result<()> {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
-    let same = |p: &Path| agentcore::policy::plain(std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    let same = |p: &Path| phobic_core::policy::plain(std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
     let what = match var("USERPROFILE").or_else(|| var("HOME")).map(|h| same(&h)) {
         Some(h) if h == dir => "your whole personal folder",
         Some(h) if h.starts_with(dir) => "a folder that holds everybody's files",
@@ -109,11 +109,11 @@ pub fn wish(words: &str) -> Wish {
 /// The model in use, an installed one by name, or a `.gguf` file.
 pub async fn target(words: &str) -> Result<Target> {
     if words.trim().is_empty() {
-        return library::current().map(Target::of).context("Choose a model first: `agent models` in a shell, /models in a session.");
+        return library::current().map(Target::of).context("Choose a model first: `phobic models` in a shell, /models in a session.");
     }
     let file = Path::new(words.trim().trim_matches('"'));
     if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf")) {
-        let path = agentcore::policy::plain(std::fs::canonicalize(file).with_context(|| format!("{} was not found", file.display()))?);
+        let path = phobic_core::policy::plain(std::fs::canonicalize(file).with_context(|| format!("{} was not found", file.display()))?);
         let g = gguf::Gguf::open(&path)?;
         let (info, origin) = (g.info(), Origin::of_file(&g.meta));
         if info.layers == 0 {
@@ -132,7 +132,7 @@ pub async fn target(words: &str) -> Result<Target> {
 /// What a job with the model needs in memory, and what becomes of a file that is there already.
 fn common(t: &Target, hw: &Hardware, look: &Look) -> Result<(Vec<Line>, Plan, report::Need)> {
     if !engine::installed() {
-        bail!("The model engine is not installed yet: agent setup");
+        bail!("The model engine is not installed yet: phobic setup");
     }
     let spec = Spec { id: String::new(), name: t.name.clone(), path: t.path.clone(), sha256: t.sha256.clone(), footprint: t.footprint, context_max: u32::MAX, altered: None, base: None };
     let n = need(&spec, hw, 4096);
@@ -214,7 +214,7 @@ pub async fn ready_made(what: &str, dir: &Path) -> Result<Vec<From>> {
     let what = what.trim().trim_matches('"');
     let path = dir.join(what);
     if path.is_file() {
-        return Ok(vec![From::File(agentcore::policy::plain(std::fs::canonicalize(path)?))]);
+        return Ok(vec![From::File(phobic_core::policy::plain(std::fs::canonicalize(path)?))]);
     }
     // a path that doesn't exist must not be looked up on the internet: maker/Repo has two parts, a file in it three or more
     let parts: Vec<&str> = what.split('/').collect();
@@ -237,7 +237,7 @@ pub async fn found(t: &Target) -> Result<Vec<Ready>> {
 pub fn capture_tool() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let home = paths::home();
-    std::env::var("AGENT_CAPTURE").ok().map(PathBuf::from).into_iter().chain([exe.join("tools").join("capture.exe"), home.parent().map(|p| p.join("tools").join("capture.exe")).unwrap_or_default()]).find(|p| p.is_file())
+    paths::var("CAPTURE").map(PathBuf::from).into_iter().chain([exe.join("tools").join("capture.exe"), home.parent().map(|p| p.join("tools").join("capture.exe")).unwrap_or_default()]).find(|p| p.is_file())
 }
 
 /// Builds the file. The GPU must be free. Cancelled or failed, everything is as it was before.
@@ -259,7 +259,7 @@ pub async fn test(t: Target, hw: &Hardware, sink: studio::Sink) -> Result<(f64, 
 
 /// Tries to break out of the sandbox: what was tried, what happened, whether it held, and whether the limit is known.
 pub async fn break_out() -> Result<Vec<(String, String, bool, bool)>> {
-    let proxy = agentcore::proxy::start().await?;
+    let proxy = phobic_core::proxy::start().await?;
     Ok(sandbox::self_test(proxy.port).await?.into_iter().map(|p| (p.what, p.detail, p.pass, p.known_limit)).collect())
 }
 
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn a_personal_folder_is_no_project() {
         let home = PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap());
-        let home = agentcore::policy::plain(std::fs::canonicalize(home).unwrap());
+        let home = phobic_core::policy::plain(std::fs::canonicalize(home).unwrap());
         assert!(fit_for_work(&home).is_err() && fit_for_work(home.parent().unwrap()).is_err() && fit_for_work(home.ancestors().last().unwrap()).is_err());
         assert!(fit_for_work(&home.join("code").join("my-project")).is_ok());
     }

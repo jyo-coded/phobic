@@ -2,7 +2,7 @@
 
   python scripts/licences.py            write the list
   python scripts/licences.py --check    exit with an error if a licence needs attention (GPL, AGPL, unknown, …)
-  python scripts/licences.py --texts agent-cli,agent-sandbox FILE
+  python scripts/licences.py --texts phobic-cli,phobic-sandbox FILE
                                         writes the licence texts of everything in these programs: they ship with them
 """
 import json
@@ -68,7 +68,7 @@ def texts(roots, out):
     """Each different text once, with the libraries it belongs to."""
     found, silent = {}, []
     libraries = rust(roots, True)
-    if "agent-desktop" in roots:
+    if "phobic-desktop" in roots:
         libraries += [(n, v, l, ROOT / "crates/desktop/ui/node_modules" / n) for n, v, l in web()]
     for name, version, licence, folder in libraries:
         files = sorted(f for f in folder.iterdir() if f.is_file() and re.match(r"(?i)(licen[cs]e|copying|notice|unlicense|copyright)", f.name))
@@ -77,7 +77,7 @@ def texts(roots, out):
         for f in files:
             found.setdefault(f.read_text(encoding="utf-8", errors="replace").strip(), []).append(f"{name} {version}")
     rule = "=" * 100
-    parts = [(ROOT / "packages/eye/NOTICE.md").read_text(encoding="utf-8").strip(), (ROOT / "packages/eye/fonts/OFL.txt").read_text(encoding="utf-8").strip()]
+    parts = [(ROOT / "packages/eye/NOTICE.md").read_text(encoding="utf-8").strip(), (ROOT / "packages/eye/fonts/OFL.txt").read_text(encoding="utf-8").strip(), (ROOT / "assets/studio/LICENSE-AdvBench.txt").read_text(encoding="utf-8").strip()]
     parts += [", ".join(sorted(set(who))) + "\n\n" + text for text, who in sorted(found.items(), key=lambda x: sorted(x[1])[0].lower())]
     if silent:
         parts.append("These libraries name their licence but bring no text of their own. The standard texts of these licences are among those above.\n\n" + "\n".join(sorted(silent)))

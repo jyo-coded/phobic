@@ -29,6 +29,10 @@ pub mod wfp;
 #[cfg(windows)]
 pub mod win;
 
+// The names of the accounts and of their group, the one of the firewall rule (`win.rs`), and what the capability SIDs are
+// made from are older than the product's name. They stay: existing installations were set up with them, and with other
+// names their accounts, rules and folder permissions would be lost without a word.
+
 /// The two accounts. Both are cut off from the network; the second may also reach other programs on this computer
 /// (test servers, local databases) when a project allows it.
 pub const ACCOUNT_STRICT: &str = "AgentSandbox";
@@ -55,7 +59,7 @@ pub struct RunRequest {
     pub shared_cap: String,
 }
 
-/// Sent to `agent-sandbox launch` on stdin by the app.
+/// Sent to `phobic-sandbox launch` on stdin by the app.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LaunchRequest {
     pub account: String,

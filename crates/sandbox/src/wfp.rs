@@ -104,7 +104,7 @@ pub fn install(strict: &str, local: &str) -> Res<()> {
     let r = (|| unsafe {
         check("cannot start the filter change", FwpmTransactionBegin0(h, 0))?;
         clear(h);
-        let (mut name, mut text) = (wide("Local Coding Agent sandbox"), wide("Cuts the sandbox accounts off from the network, except through the guard"));
+        let (mut name, mut text) = (wide("PHOBIC sandbox"), wide("Cuts the sandbox accounts off from the network, except through the guard"));
         let mut p: FWPM_PROVIDER0 = std::mem::zeroed();
         p.providerKey = PROVIDER;
         p.displayData.name = name.as_mut_ptr();

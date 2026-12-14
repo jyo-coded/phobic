@@ -1,12 +1,11 @@
-//! The name, and the letters it is drawn with. When the product gets its real name, this is the one place to change:
-//! the art is made from `NAME`, whatever it is.
+//! The name, and the letters it is drawn with: the art is made from `NAME`, whatever it is.
 
 /// Drawn large at the start. Letters, digits and `-`
-pub const NAME: &str = "agent";
+pub const NAME: &str = "phobic";
 /// The same as a title
-pub const TITLE: &str = "Local Coding Agent";
+pub const TITLE: &str = "PHOBIC";
 /// What you type to start it
-pub const COMMAND: &str = "agent";
+pub const COMMAND: &str = "phobic";
 pub const MOTTO: &str = "runs on this machine. answers to you.";
 
 /// Five points wide, six high, one number for each row
@@ -43,9 +42,9 @@ pub fn wordmark(name: &str) -> [String; 3] {
 mod tests {
     #[test]
     fn any_name_can_be_drawn() {
-        for l in super::wordmark("agent-x9") {
+        for l in super::wordmark("phobic-9") {
             assert_eq!(l.chars().count(), 8 * 6);
         }
-        assert!(super::wordmark("agent")[0].contains('█'));
+        assert!(super::wordmark("phobic")[0].contains('█'));
     }
 }

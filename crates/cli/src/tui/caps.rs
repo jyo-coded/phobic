@@ -63,7 +63,7 @@ fn decide(wish: Wish, out: bool, input: bool, ansi: bool, var: impl Fn(&str) -> 
     // a Windows console is written to in Unicode, whatever its code page is; a pipe gets UTF-8
     let utf8 = cfg!(windows) || ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|k| var(k)).is_some_and(|l| { let l = l.to_lowercase(); l.contains("utf-8") || l.contains("utf8") });
     let live = out && input && !dumb && !wish.plain;
-    Caps { depth, unicode: utf8 && !wish.ascii && var("AGENT_ASCII").is_none(), motion: live && !wish.still && !still && var("CI").is_none() && var("AGENT_NO_MOTION").is_none(), live }
+    Caps { depth, unicode: utf8 && !wish.ascii && phobic_core::paths::var("ASCII").is_none(), motion: live && !wish.still && !still && var("CI").is_none() && phobic_core::paths::var("NO_MOTION").is_none(), live }
 }
 
 #[cfg(test)]

@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agentcore::guard::Answer;
-use agentcore::hub::{Hub, RunState, UiEvent};
-use agentcore::policy::Permission;
-use agentcore::store::{ItemBody, Offer, Store, ToolState};
+use phobic_core::guard::Answer;
+use phobic_core::hub::{Hub, RunState, UiEvent};
+use phobic_core::policy::Permission;
+use phobic_core::store::{ItemBody, Offer, Store, ToolState};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -186,7 +186,7 @@ struct Lab {
 
 fn home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("agent-hub-test-{}", std::process::id()));
-    std::env::set_var("AGENT_HOME", &home);
+    std::env::set_var("PHOBIC_HOME", &home);
     home
 }
 

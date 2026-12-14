@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::engine::Mode;
 use crate::gguf::Value;
 
 /// At or below this share of refused test questions, a model counts as one that hardly refuses.
@@ -51,6 +52,36 @@ impl Altered {
             _ => return None,
         };
         Some(Altered { label: label.into(), about, declared: said, refuses, original: original.map(str::to_string) })
+    }
+}
+
+/// What the refusal switch really is at, for whoever shows it. The colour of the eye follows this and nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "core.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum Stance {
+    /// The model as its makers released it
+    On,
+    /// Switched off at the recommended strength (or below), or the model came without refusals
+    Off,
+    /// Switched off with more than the recommended strength
+    Stronger,
+    /// There is no model yet, or it runs in another engine that doesn't say
+    #[default]
+    Unknown,
+}
+
+impl Stance {
+    /// `known`: there is a model, and it runs in the built-in engine. `recommended`: the strength its abliteration file is
+    /// meant to be used with; without a file nothing is switched, whatever the session wants. The desktop app has the
+    /// same rule in `state.ts`.
+    pub fn of(mode: Mode, recommended: Option<f32>, altered: bool, known: bool) -> Stance {
+        match (mode, recommended) {
+            (Mode::Unrestricted(s), Some(r)) if known => if s > r + 0.001 { Stance::Stronger } else { Stance::Off },
+            _ if altered => Stance::Off,
+            _ if known => Stance::On,
+            _ => Stance::Unknown,
+        }
     }
 }
 
@@ -179,6 +210,20 @@ pub async fn trace<F: std::future::Future<Output = Option<serde_json::Value>>>(r
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_stance_is_what_really_happens() {
+        use Stance::*;
+        let off = Mode::Unrestricted;
+        for (mode, recommended, altered, known, is) in [
+            (Mode::Original, Some(1.0), false, true, On), (off(1.0), Some(1.0), false, true, Off), (off(0.5), Some(1.0), false, true, Off), (off(1.125), Some(1.0), false, true, Stronger),
+            (off(1.0), None, false, true, On), // the session wants it, but there is nothing to switch
+            (Mode::Original, None, true, true, Off), (Mode::Original, None, true, false, Off), (off(1.25), Some(1.0), true, true, Stronger),
+            (Mode::Original, None, false, false, Unknown), (off(1.0), Some(1.0), false, false, Unknown),
+        ] {
+            assert_eq!(Stance::of(mode, recommended, altered, known), is, "{mode:?} {recommended:?} altered {altered} known {known}");
+        }
+    }
 
     #[test]
     fn names_that_say_it() {

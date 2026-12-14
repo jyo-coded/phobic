@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Local Coding Agent",
+  "productName": "PHOBIC",
   "version": "0.2.0",
-  "identifier": "dev.local-coding-agent.desktop",
+  "identifier": "dev.phobic.desktop",
   "build": {
     "frontendDist": "ui/dist"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Local Coding Agent",
+        "title": "PHOBIC",
         "width": 1280,
         "height": 840,
         "minWidth": 480,

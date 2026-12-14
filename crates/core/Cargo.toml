@@ -1,9 +1,11 @@
 [package]
-name = "agentcore"
+name = "phobic-core"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Core of the local coding agent: models, engine, refusal toggle, guard, agent loop"
+license.workspace = true
+repository.workspace = true
+description = "Core of PHOBIC: models, engine, refusal toggle, guard, agent loop"
 
 [dependencies]
 anyhow.workspace = true
@@ -20,7 +22,7 @@ zip.workspace = true
 chrono.workspace = true
 url.workspace = true
 
-agent-sandbox = { path = "../sandbox" }
+phobic-sandbox = { path = "../sandbox" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 similar = { version = "3.2.1", features = ["inline"] }
 ignore = "0.4.35"

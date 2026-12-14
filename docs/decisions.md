@@ -11,10 +11,10 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Date:** 2026-12-11
 - **Status:** Accepted
 - **Decision:**
-  - No code is copied from `C:\JyoBuilds\Coding Agent`.
+  - No code is copied from it.
   - Its measurements are hypotheses to re-test.
   - Its one reusable asset is the Qwen3-4B GGUF file. Its SHA-256 matches the official Hugging Face file, so reusing it is equivalent to downloading it.
-- **Why:** The owner does not trust that attempt. It also cut scope the brief requires. See [old-attempt-review.md](old-attempt-review.md).
+- **Why:** The owner does not trust that attempt. It also cut scope the brief requires. (A review of it was kept in this repository until the project became public.)
 
 ## D-002 · Own lean core in Rust; do not fork OpenCode or Codex
 
@@ -190,7 +190,7 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 ## D-012 · No name, no publishing
 
 - **Date:** 2026-12-11
-- **Status:** Accepted
+- **Status:** Replaced by [D-037](#d-037--the-name-is-phobic-and-what-keeps-its-old-one) and [D-038](#d-038--open-source-under-apache-20) on 2026-12-14
 - **Decision:**
   - We use a local git repository only, with no remote.
   - Code uses neutral placeholder names until the owner chooses one.
@@ -395,7 +395,7 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **Date:** 2026-12-13
 - **Status:** Accepted
 - **Why:** Some people want a window, some a terminal, and neither should have to take the other. They were already separate programs on one core, but there was only a common folder for developers.
-- **Decision:** `scripts/package.ps1` makes one complete package for each: the program, the sandbox helper, the Studio's tool, the refusal profiles and the licence texts. One script installs, updates and removes whichever package it lies in. Both use `%LOCALAPPDATA%\LocalCodingAgent`, so installed side by side they share everything without being told.
+- **Decision:** `scripts/package.ps1` makes one complete package for each: the program, the sandbox helper, the Studio's tool, the refusal profiles and the licence texts. One script installs, updates and removes whichever package it lies in. Both use `%LOCALAPPDATA%\PHOBIC`, so installed side by side they share everything without being told.
 - **Removing never touches data,** and says where it is. The sandbox's accounts belong to both programs; the installer points them out when the last one goes.
 - **Found while packaging,** all of which worked on the development computer and would have failed or embarrassed elsewhere:
   - The command line and the sandbox helper needed the C runtime of Visual Studio, which a fresh Windows doesn't have. It is built in now, as Tauri does it for the desktop app; `scripts/imports.py` checks every package for it. The model engine needs it too, so the installer offers Microsoft's own package.
@@ -452,3 +452,25 @@ Status values: **Accepted** (we build on it), **Provisional** (we build on it, b
 - **The price:** in *Plan only* and *Ask first* some harmless but unusual commands are held, and `git add`, `git commit` and `mkdir` as well. Without the sandbox, also *Work freely* asks when it can't tell what a command does.
 - **Considered:** a rule for `>` alone (it leaves pipes, `$(…)`, Git and programs with a harmless name open); comparing the project after each command and undoing changes (too late for *Plan only*).
 - **Open:** what such commands read outside the project is not asked about.
+
+## D-037 · The name is PHOBIC, and what keeps its old one
+
+- **Date:** 2026-12-14
+- **Status:** Accepted (the owner's decision)
+- **Decision:** The product is called **PHOBIC**, and `phobic` where small letters are usual: the command, the programs, the crates, the repository. The name is not an abbreviation.
+- **What goes on working,** so that nobody loses anything:
+  - Data in `%LOCALAPPDATA%\LocalCodingAgent` (`~/.local/share/local-coding-agent`) is used where it is, as long as there is none under the new name. It is not moved: it can be many gigabytes, and an older version may still use it.
+  - Variables `AGENT_…` and a file `agent.home` count if there is no `PHOBIC_…` and no `phobic.home`.
+  - The installer replaces an older installation, keeps the place of its data, and leaves a command `agent` that starts the new program.
+  - What the desktop window remembers is copied once to the folder of the new identifier (`dev.phobic.desktop`).
+- **What keeps its old name:** the sandbox's Windows accounts and group (`AgentSandbox…`), its firewall rule, the text that capability SIDs are made from, and the variable of the self-test. They were written into Windows and into folder permissions when the sandbox was set up. With other names that setup would be void without a word, and an administrator would have to repeat it.
+- **Left alone:** the research notes, which are older than the name.
+
+## D-038 · Open source under Apache-2.0
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Why:** The owner wants the project to be public and open source.
+- **Decision:** Our own code is under the **Apache License 2.0**. It fits everything that is linked in (MIT, BSD, ISC, Zlib, Apache-2.0, unchanged MPL-2.0), includes a grant of patents, and says clearly that it doesn't give away the name. The project may still be sold, by the owner and by others.
+- **Considered:** MIT (shorter, but silent about patents and the name); GPL or AGPL (would force products built on it to be open, and D-011 wants to keep that choice free).
+- **Not in the repository:** the engine, models, test data, builds, everything in `.dev`, and personal data. The whole history was searched for keys, addresses and names before it was published.

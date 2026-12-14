@@ -40,7 +40,7 @@ pub async fn fetch(url: &str, dest: &Path, sha256: &str, progress: Progress<'_>)
     let part = dest.with_extension(format!("{}.part", dest.extension().and_then(|e| e.to_str()).unwrap_or("")));
     let mut have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
 
-    let client = reqwest::Client::builder().user_agent("local-coding-agent/0.1").build()?;
+    let client = reqwest::Client::builder().user_agent("phobic/0.1").build()?;
     let mut req = client.get(url);
     if have > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));

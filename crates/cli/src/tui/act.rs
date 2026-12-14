@@ -2,14 +2,14 @@
 
 use std::time::Instant;
 
-use agentcore::hub::{EngineState, SessionView};
-use agentcore::hw::Hardware;
-use agentcore::library::{self, LibraryModel};
-use agentcore::policy::Permission;
-use agentcore::refusals::Altered;
-use agentcore::settings::Settings;
-use agentcore::store::{ItemBody, Level, ProjectSettings, SessionMeta};
-use agentcore::{app as core_app, sandbox, studio, Mode};
+use phobic_core::hub::{EngineState, SessionView};
+use phobic_core::hw::Hardware;
+use phobic_core::library::{self, LibraryModel};
+use phobic_core::policy::Permission;
+use phobic_core::refusals::Altered;
+use phobic_core::settings::Settings;
+use phobic_core::store::{ItemBody, Level, ProjectSettings, SessionMeta};
+use phobic_core::{app as core_app, sandbox, studio, Mode};
 use anyhow::{Context, Result};
 
 use super::app::{App, Hint, Job};
@@ -164,7 +164,7 @@ pub fn new(a: &mut App) {
     a.say(vec![Line::new(), Line::of("── ", look.s(look.line)).add("new session ", look.s(look.accent).bold()).add("─".repeat(a.width().saturating_sub(16)), look.s(look.line))]);
     sweep(a);
     let now = a.now();
-    a.mind.view(false, now);
+    a.mind.view(a.stance(), now);
 }
 fn sweep(a: &mut App) {
     if a.settings.effects.zap && a.moves() {
@@ -180,10 +180,10 @@ pub fn open_session(a: &mut App, id: String, message: Option<String>) {
     a.with_hub(move |a, hub| {
         a.attempt(async move { hub.view(&id).await }, move |a, v| {
             print_session(a, &v);
-            let (off, now) = (v.meta.mode.is_unrestricted() && a.switchable, a.now());
+            let now = a.now();
             a.dir = v.project.path.clone().into();
             a.enter(v);
-            a.mind.view(off, now);
+            a.mind.view(a.stance(), now);
             sweep(a);
             if let Some(m) = message {
                 a.submit(m);
@@ -209,7 +209,7 @@ fn print_session(a: &mut App, v: &SessionView) {
     a.say(out.into_iter().map(|l| l.cut(a.screen.room())).collect());
 }
 
-fn session_rows(list: &[SessionMeta], projects: &[agentcore::store::Project], here: i64, now: Option<&str>) -> Vec<Row> {
+fn session_rows(list: &[SessionMeta], projects: &[phobic_core::store::Project], here: i64, now: Option<&str>) -> Vec<Row> {
     let row = |s: &SessionMeta| {
         let p = projects.iter().find(|p| p.id == s.project).map(|p| p.name.clone()).unwrap_or_default();
         let mut about = vec![format!("{} ago", view::ago(s.updated)), view::many(s.turns as usize, "message")];
@@ -237,7 +237,7 @@ pub fn sessions(a: &mut App, words: &str) {
     }
     // your sessions can be opened from anywhere, also from a folder that is no project
     a.with_hub(|a, hub| {
-        let get = || -> Result<(Vec<SessionMeta>, Vec<agentcore::store::Project>)> { Ok((hub.store().sessions()?.into_iter().filter(|s| s.turns > 0).collect(), hub.store().projects()?)) };
+        let get = || -> Result<(Vec<SessionMeta>, Vec<phobic_core::store::Project>)> { Ok((hub.store().sessions()?.into_iter().filter(|s| s.turns > 0).collect(), hub.store().projects()?)) };
         let (list, projects) = match get() {
             Ok(x) => x,
             Err(e) => return a.error(&e),
@@ -388,7 +388,7 @@ fn go_to(a: &mut App, folder: &str) {
     let dir = a.dir.join(folder.trim().trim_matches('"'));
     match std::fs::canonicalize(&dir) {
         Ok(d) if d.is_dir() => {
-            a.dir = agentcore::policy::plain(d);
+            a.dir = phobic_core::policy::plain(d);
             a.project = None;
             new(a);
             let p = view::path(&a.dir.display().to_string());
@@ -482,7 +482,7 @@ fn diff(a: &mut App, file: &str) {
             }
             Ok(out)
         };
-        a.attempt(work, |a, list: Vec<(String, bool, agentcore::changes::Diff)>| {
+        a.attempt(work, |a, list: Vec<(String, bool, phobic_core::changes::Diff)>| {
             if list.is_empty() {
                 return a.toast("No change fits.");
             }
@@ -607,11 +607,7 @@ pub fn set_mode(a: &mut App, off: bool, strength: Option<f32>) {
     if a.session.is_some() {
         return a.with_session(move |a, hub, id| drop(a.attempt(async move { hub.set_mode(&id, off, strength).await }, said)));
     }
-    let now = a.now();
     if !off {
-        if a.altered.is_none() {
-            a.mind.show(Mood::Locked, now);
-        }
         return said(a, Mode::Original);
     }
     let check = move || -> Result<Mode> {
@@ -626,10 +622,7 @@ pub fn set_mode(a: &mut App, off: bool, strength: Option<f32>) {
         Ok(Mode::Unrestricted((strength.unwrap_or(p.recommended).clamp(0.125, 2.0) * 8.0).round() / 8.0))
     };
     match check() {
-        Ok(m) => {
-            a.mind.show(Mood::Unlocked, now);
-            said(a, m)
-        }
+        Ok(m) => said(a, m),
         Err(e) => a.error(&e),
     }
 }
@@ -684,7 +677,7 @@ fn nothing_to_switch(a: &mut App, x: Altered, external: bool) {
         l.extend(about);
         return show(a, l);
     }
-    let some = x.refuses.is_some_and(|r| r > agentcore::refusals::HARDLY);
+    let some = x.refuses.is_some_and(|r| r > phobic_core::refusals::HARDLY);
     let mut rows = vec![Row::new("test", if x.refuses.is_some() { "Test again how often it refuses" } else { "Test how often it refuses" }).about("about a minute")];
     if x.declared {
         rows.insert(0, Row::new("original", "Get the original").about(x.original.unwrap_or_else(|| "looks up what it was made from".into())));
@@ -753,7 +746,7 @@ fn bytes_progress(a: &App) -> std::sync::Arc<dyn Fn(u64, Option<u64>) + Send + S
     })
 }
 
-fn with_models(a: &mut App, f: impl FnOnce(&mut App, Vec<LibraryModel>, agentcore::hw::Hardware) + Send + 'static) {
+fn with_models(a: &mut App, f: impl FnOnce(&mut App, Vec<LibraryModel>, phobic_core::hw::Hardware) + Send + 'static) {
     a.toast("Looking at what fits this computer…");
     a.attempt(
         async {
@@ -961,7 +954,7 @@ fn offer(a: &mut App, m: LibraryModel) {
         }
         let (say, id, name) = (bytes_progress(a), m.id.clone(), m.name.clone());
         let work = async move {
-            if !agentcore::engine::installed() {
+            if !phobic_core::engine::installed() {
                 core_app::install_engine(&*say).await?;
             }
             core_app::install_model(&id, &*say).await
@@ -1134,7 +1127,7 @@ fn which_model(a: &mut App, some: Vec<LibraryModel>) {
 
 /// Everything that can be done for one model
 fn abl_menu(a: &mut App, hw: Hardware, t: Target) {
-    let has = agentcore::profile::for_model(&t.sha256);
+    let has = phobic_core::profile::for_model(&t.sha256);
     let mut about = vec![Line::of(t.altered.as_ref().map(|x| format!("  {}", x.about)).unwrap_or_else(|| ABOUT.into()), a.look.quiet())];
     if let Some(p) = &has {
         about.push(Line::of(format!("  It has one: strength {}.", p.recommended), a.look.text()).add(format!(" {}", p.method), a.look.dim()));
@@ -1289,7 +1282,7 @@ fn test(a: &mut App, hw: Hardware, t: Target) {
 }
 
 fn take_away(a: &mut App, t: Target) {
-    if agentcore::profile::for_model(&t.sha256).is_none() {
+    if phobic_core::profile::for_model(&t.sha256).is_none() {
         return warn(a, &format!("{} has no abliteration file.", t.name));
     }
     let about = vec![Line::of("  The refusal switch stops working for this model. A copy of the file is kept. If the app came with one for this model, that one is used again.", a.look.quiet())];
@@ -1297,7 +1290,7 @@ fn take_away(a: &mut App, t: Target) {
         a.with_hub(move |a, hub| {
             let work = async move {
                 hub.unload().await; // the engine has it open
-                agentcore::profile::remove(&t.sha256)
+                phobic_core::profile::remove(&t.sha256)
             };
             a.attempt(work, |a, _| {
                 note(a, "Taken away. A copy is kept beside the others.");

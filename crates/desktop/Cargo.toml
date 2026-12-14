@@ -1,16 +1,19 @@
 [package]
-name = "agent-desktop"
+name = "phobic-desktop"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "PHOBIC as a desktop app: a coding agent that runs entirely on your own computer"
 
 [[bin]]
-name = "agent-desktop"
+name = "phobic-desktop"
 path = "src/main.rs"
 
 [dependencies]
-agentcore = { path = "../core" }
-agent-sandbox = { path = "../sandbox" }
+phobic-core = { path = "../core" }
+phobic-sandbox = { path = "../sandbox" }
 sysinfo.workspace = true
 url.workspace = true
 anyhow.workspace = true

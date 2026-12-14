@@ -18,7 +18,7 @@ const project = (id: number, name: string, path: string, pinned = false): C.Proj
 const projects = q.has("setup") ? [] : [project(1, "invoice-parser", "C:\\Users\\sam\\code\\invoice-parser", true), project(2, "weather-cli", "C:\\Users\\sam\\code\\weather-cli"), project(3, "old-site", "D:\\old-site")];
 const meta = (id: string, p: number, title: string, ago: number, more: Partial<C.SessionMeta> = {}): C.SessionMeta => ({ id, project: p, title, titled_by_user: false, created: now - ago, updated: now - ago, pinned: false, archived: false, mode: { kind: "original" }, permission: "auto", context_used: 5240, context_limit: 12288, turns: 2, added: 0, removed: 0, ...more });
 let sessions = q.has("setup") ? [] : [
-  meta("a", 1, "Fix the failing date tests", 120_000, { added: 24, removed: 7, pinned: false, permission: q.has("ask") ? "ask" : "auto" }),
+  meta("a", 1, "Fix the failing date tests", 120_000, { ...(q.has("off") && { mode: { kind: "unrestricted" as const, strength: Number(q.get("off")) || 1 } }), added: 24, removed: 7, pinned: false, permission: q.has("ask") ? "ask" : "auto" }),
   meta("b", 1, "Read totals in other currencies", 3.2 * 3600_000, { mode: { kind: "unrestricted", strength: 1 }, added: 112, removed: 18 }),
   meta("c", 1, "Why is the PDF import slow?", 26 * 3600_000),
   meta("d", 2, "Add a --json flag", 2 * 86_400_000, { pinned: true, added: 41, removed: 3 }),
@@ -90,7 +90,7 @@ const approvals = q.has("ask") ? [q.get("ask") === "net" ? { ...approval, action
 let engine: C.EngineState = { state: "off" };
 const setEngine = (e: C.EngineState) => core({ type: "engine", engine: (engine = e) });
 const states: Record<string, C.RunState> = q.has("ask") ? { a: "waiting" } : { b: "working" };
-const status = (): C.Status => ({ home: "C:\\Users\\sam\\AppData\\Local\\LocalCodingAgent", engine_installed: !q.has("setup"), purpose: settings.purpose, hardware_consent: settings.hardware_consent, model: loose ? "file-ab12" : "qwen3-4b-2507", model_name: q.has("setup") ? null : loose ? "Huihui Qwen3 8B Abliterated" : "Qwen3 4B Instruct 2507", model_installed: !q.has("setup"), profile: q.has("noprofile") || loose ? null : profile, altered: loose, ready: !q.has("setup") } as C.Status);
+const status = (): C.Status => ({ home: "C:\\Users\\sam\\AppData\\Local\\PHOBIC", engine_installed: !q.has("setup"), purpose: settings.purpose, hardware_consent: settings.hardware_consent, model: loose ? "file-ab12" : "qwen3-4b-2507", model_name: q.has("setup") ? null : loose ? "Huihui Qwen3 8B Abliterated" : "Qwen3 4B Instruct 2507", model_installed: !q.has("setup"), profile: q.has("noprofile") || loose ? null : profile, altered: loose, ready: !q.has("setup") } as C.Status);
 /** ?altered: a model that came without its refusals; ?altered=partly: some are left; ?altered=tested: only our test says so */
 const loose: C.Altered | null = !q.has("altered") ? null
   : q.get("altered") === "tested" ? { label: "Hardly refuses", about: "It refused only 4% of our test questions, which most models decline. Either its refusals were taken out, or it never learned many. There is nothing to switch.", declared: false, refuses: 0.04, original: null }

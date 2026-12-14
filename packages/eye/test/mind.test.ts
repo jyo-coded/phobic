@@ -1,13 +1,14 @@
 // node --test packages/eye/test/   (Node runs TypeScript itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { of, ramp } from "../src/colours.ts";
 import { Mind, moods, type Look, type MoodName } from "../src/mind.ts";
 
-const meta = (off = false) => ({ id: "s", mode: off ? { kind: "unrestricted", strength: 1 } : { kind: "original" } });
-const session = (state: string, off = false) => ({ type: "session", meta: meta(off), state, queued: [] }) as any;
+const session = (state: string) => ({ type: "session", meta: { id: "s", mode: { kind: "original" } }, state, queued: [] }) as any;
+const stance = (stance: string) => ({ type: "stance", stance }) as any;
 const item = (body: object) => ({ type: "item", item: { id: 1, session: "s", turn: 1, at: 0, body } }) as any;
 const tool = (name: string, state: string) => item({ kind: "tool", name, target: "a.py", state, note: "", output: "", ms: 0, changes: [], added: 0, removed: 0 });
-const view = (more = {}) => ({ type: "view", run: "idle", off: false, asked: false, empty: false, ...more }) as any;
+const view = (more = {}) => ({ type: "view", run: "idle", stance: "on", asked: false, empty: false, ...more }) as any;
 const guard = (layer: string, verdict: string) => ({ type: "guard", event: { layer, verdict } }) as any;
 
 /** An eye with a clock that only moves when told to. */
@@ -91,7 +92,7 @@ test("longer work outside of a conversation, with its real progress", () => {
     assert.equal(mind.mood, mood);
     const before = { ...mind.pose };
     hear(job(name, "running", 0.9)); run(900);
-    if (name === "build_profile") assert.ok(mind.tone === "ember" && mind.pose.tint > before.tint + 0.4, "the colour comes as far as the work is done");
+    if (name === "build_profile") assert.ok(mind.tone === "flare" && mind.pose.tint > before.tint + 0.4, "the colour comes as far as the work is done");
     if (name === "install_model") assert.ok(mind.pose.pupil > before.pupil + 0.4);
     hear(job(name, "ok"));
     assert.deepEqual(run(2500).seen, ["ready", "idle"]);
@@ -144,16 +145,42 @@ test("where the line to your pointer goes, the iris looks", () => {
   assert.notEqual((run(3000), mind.look), "words");
 });
 
-test("switching refusals shows once and colours the iris from then on", () => {
-  const { mind, run, hear } = lab();
-  hear(view()); run(3000);
-  assert.equal(mind.pose.tint, 0);
-  hear(session("idle", true));
+test("the colour is that of the refusal switch, and every switching shows once", () => {
+  const { mind, run, hear } = lab(), shown = () => [mind.pose.green, mind.pose.grey, mind.pose.tint].map((v) => Math.round(v * 100));
+  run(3000);
+  assert.deepEqual(shown(), [0, 100, 0], "nothing is known yet: grey");
+  hear(stance("on"));
+  assert.ok(!run(3000).seen.includes("locked"), "it only became known");
+  assert.deepEqual(shown(), [100, 0, 0], "refusals on: green");
+  hear(stance("off"));
   assert.deepEqual(run(4000).seen, ["unlocked", "idle"]);
-  assert.ok(mind.tone === "ember" && mind.pose.tint > 0.8);
-  hear(session("idle", false));
+  assert.deepEqual(shown(), [0, 0, 0], "off: the amber it always had");
+  hear(stance("stronger"));
+  assert.deepEqual(run(4000).seen, ["unlocked", "idle"]);
+  assert.deepEqual(shown(), [0, 0, 85], "stronger: burning red");
+  assert.equal(mind.tone, "flare");
+  hear(stance("on"));
+  const way: number[] = [];
+  for (let i = 0; i < 40; i++) { run(16); way.push(mind.pose.green); }
+  assert.ok(way.every((v, i) => !i || v >= way[i - 1]) && way[2] < 0.3 && way[39] > 0.85, "it goes over smoothly");
   run(4000);
-  assert.ok(mind.pose.tint < 0.01);
+  assert.deepEqual(shown(), [100, 0, 0]);
+  hear(view({ stance: "unknown" })); run(3000);
+  assert.deepEqual(shown(), [0, 100, 0]);
+  // a session that wants refusals off says nothing about what really happens
+  hear(stance("on")); hear({ ...session("idle"), meta: { mode: { kind: "unrestricted", strength: 1 } } }); run(3000);
+  assert.deepEqual(shown(), [100, 0, 0]);
+});
+
+test("green looks green and each state can be told from the others, on dark and on paper", () => {
+  for (const dark of [true, false]) {
+    const green = ramp("green", dark);
+    for (let i = 24; i < 56; i++) assert.ok(green[i * 3 + 1] > green[i * 3] && green[i * 3 + 1] > green[i * 3 + 2], `step ${i}`);
+    assert.ok(green[0] > green[1], "hazel at the pupil");
+    const look = (s: "on" | "off" | "stronger" | "unknown") => { const c = of(s, dark), r = ramp(c.iris, dark); return [0, 1, 2].map((k) => r[30 * 3 + k] + (c.flare[k] - r[30 * 3 + k]) * c.heat * 0.86); };
+    const all = (["on", "off", "stronger", "unknown"] as const).map(look);
+    for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(Math.hypot(...a.map((v, k) => v - b[k])) > (dark ? 30 : 18), `${a} and ${b}`);
+  }
 });
 
 test("it rests, gets tired and sleeps; then it costs nothing until you do something", () => {

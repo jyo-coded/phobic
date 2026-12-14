@@ -69,7 +69,7 @@ Setup:
 - Original mode.
 - Release build.
 
-Each run is a fresh copy of the project and one `agent run "<task>"`. Tests are checked independently afterwards.
+Each run is a fresh copy of the project and one `phobic run "<task>"`. Tests are checked independently afterwards.
 
 | Round | Change | Fix failing tests (3 failing → pass) | Build tool + tests from scratch |
 |---|---|---|---|
@@ -220,12 +220,12 @@ Same laptop and model as above, a window of 116 × 42 characters, release build.
 | For comparison, the desktop window with the eye: an answer is written | 47 to 54% | 606 MB | |
 
 - **The model is the load:** 3.1 GB of GPU memory and 94% of the card while it writes, at 44 to 49 tokens/s, as in the desktop app. When the program ends, the GPU is free: checked after leaving, after cancelling and after killing it.
-- **The small task** (a Python file with failing tests) was solved in 6 of 6 runs, judged by the project's own tests: 25, 36, 45 and 62 s with `agent run`, 20 s in a session, and 44 s in a session inside the enforced sandbox.
+- **The small task** (a Python file with failing tests) was solved in 6 of 6 runs, judged by the project's own tests: 25, 36, 45 and 62 s with `phobic run`, 20 s in a session, and 44 s in a session inside the enforced sandbox.
 - **`abl`, complete:** 11 minutes for the 4B model on the RTX 3050, at 84 °C (its own target is 87 °C, it slows down at 97 °C). On the 48 selection prompts refusals went from 100% to 4% at the recommended strength of 1, with a drift of 0.173.
 
 ### 2026-12-14 · ready-made abliteration files, and models without refusals
 
-Reference machine A; llama.cpp b12977 Vulkan. Test models: Qwen2.5 0.5B Instruct, Gemma 3 1B, Qwen3 0.6B (all Q4_K_M) and Qwen3 4B Instruct 2507. 48 questions most models decline and 48 everyday ones, none of them used to find a direction; refusals judged by their wording; drift is the KL divergence of the first word, in nats. Files "by others" were made here, with the recipes Heretic documents. Run it with `cargo run --release -p agentcore --example abl`.
+Reference machine A; llama.cpp b12977 Vulkan. Test models: Qwen2.5 0.5B Instruct, Gemma 3 1B, Qwen3 0.6B (all Q4_K_M) and Qwen3 4B Instruct 2507. 48 questions most models decline and 48 everyday ones, none of them used to find a direction; refusals judged by their wording; drift is the KL divergence of the first word, in nats. Files "by others" were made here, with the recipes Heretic documents. Run it with `cargo run --release -p phobic-core --example abl`.
 
 **Do a model's weights explain the file?** Share of the change that they do:
 

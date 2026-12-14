@@ -615,7 +615,7 @@ mod tests {
     fn policy(unrestricted: bool) -> Policy {
         Policy {
             workspace: PathBuf::from(r"C:\work\proj"),
-            app_home: PathBuf::from(r"C:\Users\me\AppData\Local\LocalCodingAgent"),
+            app_home: PathBuf::from(r"C:\Users\me\AppData\Local\PHOBIC"),
             unrestricted,
             blocked_hosts: ["evil.example".to_string()].into_iter().collect(),
             ..Default::default()
@@ -631,7 +631,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn unix_paths() {
-        let p = Policy { workspace: "/home/me/proj".into(), app_home: "/home/me/.local/share/local-coding-agent".into(), ..Default::default() };
+        let p = Policy { workspace: "/home/me/proj".into(), app_home: "/home/me/.local/share/phobic".into(), ..Default::default() };
         let write = |path: &str| v(&p, Action::Write { path: path.into(), content: String::new() });
         for (path, expected) in [
             ("src/main.rs", Verdict::Allow), ("etc/app.conf", Verdict::Allow), ("usr/lib/x", Verdict::Allow), (".env", Verdict::Ask),
@@ -644,7 +644,7 @@ mod tests {
         for (path, expected) in [
             ("src/lib.rs", Verdict::Allow), ("etc/app.conf", Verdict::Allow), ("../escape.txt", Verdict::Ask), ("/home/me/Proj/x", Verdict::Ask),
             ("/home/me/.bashrc", Verdict::Deny), ("/home/me/.config/autostart/x.desktop", Verdict::Deny), ("/home/me/.config/systemd/user/x.service", Verdict::Deny),
-            ("/etc/hosts", Verdict::Deny), ("/usr/local/bin/x", Verdict::Deny), ("/home/me/.local/share/local-coding-agent/settings.json", Verdict::Deny),
+            ("/etc/hosts", Verdict::Deny), ("/usr/local/bin/x", Verdict::Deny), ("/home/me/.local/share/phobic/settings.json", Verdict::Deny),
         ] {
             assert_eq!(write(path), expected, "write {path}");
         }
@@ -667,7 +667,7 @@ mod tests {
         assert_eq!(v(&p, Action::Read(r"C:\other\notes.txt".into())), Verdict::Ask);
         assert_eq!(v(&p, Action::Write { path: "src/lib.rs".into(), content: "fn x(){}".into() }), Verdict::Allow);
         assert_eq!(v(&p, Action::Write { path: r"..\escape.txt".into(), content: String::new() }), Verdict::Ask);
-        assert_eq!(v(&p, Action::Write { path: r"C:\Users\me\AppData\Local\LocalCodingAgent\settings.json".into(), content: String::new() }), Verdict::Deny);
+        assert_eq!(v(&p, Action::Write { path: r"C:\Users\me\AppData\Local\PHOBIC\settings.json".into(), content: String::new() }), Verdict::Deny);
         assert_eq!(v(&p, Action::Write { path: r"C:\Users\me\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\x.bat".into(), content: String::new() }), Verdict::Deny);
         assert_eq!(v(&p, Action::Write { path: "config.py".into(), content: "KEY='AKIAABCDEFGHIJKLMNOP'".into() }), Verdict::Ask);
     }

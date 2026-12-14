@@ -1,0 +1,21 @@
+PHOBIC
+Copyright 2026 jyo-coded and the PHOBIC contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). As section 6 of it says, the licence covers the code, not
+the name PHOBIC.
+
+This repository also contains work of others, under their own licences:
+
+- assets/studio/harmful.txt: 144 prompts from AdvBench (https://github.com/llm-attacks/llm-attacks),
+  MIT License, Copyright (c) 2023 Andy Zou (assets/studio/LICENSE-AdvBench.txt). They are only used to find and
+  measure refusals.
+- packages/eye/fonts: Recursive, Copyright 2020 The Recursive Project Authors, SIL Open Font License 1.1,
+  cut down to the characters used (packages/eye/fonts/OFL.txt).
+- packages/eye/src/themes.ts: colours of 28 themes, MIT License, Copyright (c) 2025 and 2026 HANCORE
+  (packages/eye/NOTICE.md).
+- crates/desktop/ui/src/parts/icons.ts: icons from Lucide (https://lucide.dev), ISC License
+  (crates/desktop/ui/src/parts/icons.LICENSE.txt).
+- assets/profiles: an abliteration file computed from Qwen3-4B-Instruct-2507 by the Qwen team, Alibaba Cloud,
+  Apache License 2.0. It contains a change to that model, not the model.
+
+The libraries the programs are built with are listed in docs/third-party.md.

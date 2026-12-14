@@ -294,7 +294,7 @@ pub struct HubFile {
 }
 
 fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().user_agent("local-coding-agent/0.1").timeout(std::time::Duration::from_secs(20)).build()?)
+    Ok(reqwest::Client::builder().user_agent("phobic/0.1").timeout(std::time::Duration::from_secs(20)).build()?)
 }
 
 /// A list of repositories, as Hugging Face returns it

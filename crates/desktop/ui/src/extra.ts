@@ -5,13 +5,14 @@ import type * as C from "@core";
 import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { jobWatch, on as hear, type Job } from "./api";
 import { openMenu, type MenuItem } from "./parts/controls";
-import { altered, app, forceMode, isOff, loose, saveSettings, toast, watch, type Page } from "./state";
+import { app, forceMode, saveSettings, stance, toast, watch, type Page } from "./state";
 
 /** Everything the core reports about the session on screen, after it was drawn. `view`: another page or session is
-    shown. `job`: longer work outside of sessions, with how much of it is done. */
+    shown. `stance`: what the refusal switch really is at has changed. `job`: longer work outside of sessions, with how much of it is done. */
 export type Heard =
   | C.UiEvent
-  | { type: "view"; run: C.RunState; off: boolean; asked: boolean; empty: boolean }
+  | { type: "view"; run: C.RunState; stance: C.Stance; asked: boolean; empty: boolean }
+  | { type: "stance"; stance: C.Stance }
   | { type: "job"; job: Job; state: "running" | "ok" | "failed" | "cancelled"; part: number; text: string };
 /** What is really going on right now */
 export type Now = { page: Page; open: C.SessionView | null; engine: C.EngineState; draft: { name: string; target: string; lines: number } | null; approvals: C.ApprovalRequest[] };
@@ -91,14 +92,7 @@ const mine = (e: C.UiEvent) => {
   return e.type === "engine" || id === ("meta" in e ? e.meta.id : "item" in e && typeof e.item === "object" ? e.item.session : "request" in e ? e.request.session : "event" in e ? e.event.session : "session" in e ? e.session : "id" in e ? e.id : undefined);
 };
 
-/** An extra knows refusals on and off, and is told what is really so: a model that came without them is like one with
-    refusals switched off, and a switch that has nothing to switch is none… */
-const told = (e: C.UiEvent): C.UiEvent => {
-  if (e.type !== "session") return e;
-  const off = isOff(e.meta) || !!altered();
-  return off === (e.meta.mode.kind === "unrestricted") ? e : { ...e, meta: { ...e.meta, mode: off ? { kind: "unrestricted", strength: 1 } : { kind: "original" } } };
-};
-/** …and newer jobs look like the ones they resemble. */
+/** Newer jobs look like the ones they resemble. */
 const like = (j: Job): Job => (j === "import_ready" ? "build_profile" : j === "test_model" ? "compare" : j);
 
 /** The two layers of the window; called once, when they exist. */
@@ -106,14 +100,14 @@ export function layers(stage: HTMLElement, over: HTMLElement) {
   [behind, above] = [stage, over];
   const tell = (e: Heard) => listener && safely(() => listener!(e));
   const asked = () => app.approvals.some((r) => r.session === app.open?.meta.id);
-  const view = () => tell({ type: "view", run: app.open?.state ?? "idle", off: loose(), asked: asked(), empty: !app.open?.items.length });
+  const view = () => tell({ type: "view", run: app.open?.state ?? "idle", stance: stance(), asked: asked(), empty: !app.open?.items.length });
   const host: Host = {
     stage, over, mode: forceMode, menu: openMenu,
     now: () => untrack(() => ({ page: app.page, open: app.open, engine: app.engine, draft: app.draft, approvals: app.approvals })),
     on: (f) => (listener = f),
     save: (c) => void saveSettings({ effects: { ...app.settings.effects, ...c } }),
   };
-  watch((e) => mine(e) && tell(told(e)));
+  watch((e) => mine(e) && tell(e));
   let job: Job = "compare";
   jobWatch.tell = (j, state) => tell({ type: "job", job: (job = like(j)), state, part: 0, text: "" });
   hear("progress", (p) => tell({ type: "job", job, state: "running", part: p.total ? p.done / p.total : 0, text: p.total ? `${(p.done / 1e9).toFixed(2)} of ${(p.total / 1e9).toFixed(2)} GB` : "" }));
@@ -128,6 +122,7 @@ export function layers(stage: HTMLElement, over: HTMLElement) {
     }));
     const switches = createMemo(() => JSON.stringify(app.settings.effects));
     createEffect(on(switches, () => untrack(() => extra() && safely(() => extra()!.set({ ...app.settings.effects }))), { defer: true }));
+    createEffect(on(createMemo(stance), (s) => tell({ type: "stance", stance: s }), { defer: true }));
     // after the new page is on screen
     createEffect(on([() => app.page, () => app.open?.meta.id], () => requestAnimationFrame(view), { defer: true }));
   });

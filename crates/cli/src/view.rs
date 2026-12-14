@@ -1,9 +1,9 @@
 //! How the conversation looks: one function for each kind of entry. Used by the interface and by the plain mode.
 
-use agentcore::changes::Diff;
-use agentcore::guard::{truncate, ApprovalRequest, GuardEvent};
-use agentcore::policy::Verdict;
-use agentcore::store::{Item, ItemBody, Level, Offer, ToolState};
+use phobic_core::changes::Diff;
+use phobic_core::guard::{truncate, ApprovalRequest, GuardEvent};
+use phobic_core::policy::Verdict;
+use phobic_core::store::{Item, ItemBody, Level, Offer, ToolState};
 
 use crate::tui::md::Markdown;
 use crate::tui::style::{Ink, Line, Style};
@@ -42,7 +42,7 @@ pub fn gb(mb: u64) -> String {
     if mb < 1000 { format!("{mb} MB") } else { format!("{:.1} GB", mb as f64 / 1024.0) }
 }
 pub fn ago(at: i64) -> String {
-    let s = (agentcore::store::now_ms() - at).max(0) / 1000;
+    let s = (phobic_core::store::now_ms() - at).max(0) / 1000;
     match s {
         0..=59 => "now".into(),
         60..=3599 => format!("{} min", s / 60),

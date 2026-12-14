@@ -93,7 +93,7 @@ export function Sidebar() {
   return (
     <nav class="side" aria-label="Sessions">
       <div class="top" data-tauri-drag-region>
-        <span class="name" data-tauri-drag-region>Local Coding Agent</span>
+        <span class="name" data-tauri-drag-region>PHOBIC</span>
         <IconButton icon="panel-left" label="Hide the sidebar (Ctrl+B)" onClick={toggleSide} />
       </div>
       <div class="start">

@@ -25,20 +25,23 @@ $version = [regex]::Match((Get-Content "$root\Cargo.toml" -Raw), '(?m)^version =
 $window = (Get-Content "$root\crates\desktop\tauri.conf.json" -Raw | ConvertFrom-Json).version
 $all = @(
     @{
-        id = 'agent-cli'; title = 'Local Coding Agent, command line'; version = $version; folder = 'agent'; exe = 'agent.exe'; path = $true; crates = 'agent-cli', 'agent-sandbox'
-        next = 'Open a new terminal, go to any project folder, and type: agent'
+        id = 'phobic-cli'; title = 'PHOBIC, command line'; version = $version; folder = 'phobic'; exe = 'phobic.exe'; path = $true; crates = 'phobic-cli', 'phobic-sandbox'
+        next = 'Open a new terminal, go to any project folder, and type: phobic'
+        # what it was called before 2026-12-14: an installation of that is taken over
+        was = @{ id = 'agent-cli'; folder = 'agent'; exe = 'agent.exe' }
     },
     @{
-        id = 'agent-desktop'; title = 'Local Coding Agent'; version = $window; folder = 'agent-desktop'; exe = 'agent-desktop.exe'; shortcut = 'Local Coding Agent'; webview = $true; crates = 'agent-desktop', 'agent-sandbox'
-        next = 'It is in the start menu: Local Coding Agent'
+        id = 'phobic-desktop'; title = 'PHOBIC'; version = $window; folder = 'phobic-desktop'; exe = 'phobic-desktop.exe'; shortcut = 'PHOBIC'; webview = $true; crates = 'phobic-desktop', 'phobic-sandbox'
+        next = 'It is in the start menu: PHOBIC'
+        was = @{ id = 'agent-desktop'; folder = 'agent-desktop'; exe = 'agent-desktop.exe'; shortcut = 'Local Coding Agent' }
     }
-) | Where-Object { $Only -eq 'both' -or $_.id -eq "agent-$Only" }
+) | Where-Object { $Only -eq 'both' -or $_.id -eq "phobic-$Only" }
 
 New-Item -ItemType Directory -Force $out | Out-Null
 foreach ($p in $all) {
     Write-Host "== $($p.id) $($p.version)"
     if (-not $NoBuild) {
-        if ($p.id -eq 'agent-desktop') {
+        if ($p.id -eq 'phobic-desktop') {
             Push-Location "$root\crates\desktop\ui"
             if (-not (Test-Path node_modules)) { Run 'npm ci' { npm ci --no-audit --no-fund } }
             Run 'the interface' { npm run build }
@@ -52,12 +55,13 @@ foreach ($p in $all) {
     if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
     New-Item -ItemType Directory -Force $dir, "$dir\tools", "$dir\profiles" | Out-Null
     Copy-Item "$bin\$($p.exe)" $dir
-    Copy-Item "$bin\agent-sandbox.exe", $capture "$dir\tools"
+    Copy-Item "$bin\phobic-sandbox.exe", $capture "$dir\tools"
     Copy-Item "$root\assets\profiles\*" "$dir\profiles"
-    $files = @($p.exe, 'tools', 'profiles', 'LICENCES.txt')
-    if ($p.id -eq 'agent-cli') {
+    Copy-Item "$root\LICENSE", "$root\NOTICE" $dir
+    $files = @($p.exe, 'tools', 'profiles', 'LICENCES.txt', 'LICENSE', 'NOTICE')
+    if ($p.id -eq 'phobic-cli') {
         # the short command
-        Set-Content "$dir\abl.cmd" '@"%~dp0agent.exe" abl %*' -Encoding ascii
+        Set-Content "$dir\abl.cmd" '@"%~dp0phobic.exe" abl %*' -Encoding ascii
         Copy-Item "$root\docs\cli.md" "$dir\MANUAL.md"
         $files += 'abl.cmd', 'MANUAL.md'
     } else {
@@ -67,12 +71,12 @@ foreach ($p in $all) {
     }
     Push-Location $root
     Run 'the licence texts' { python scripts\licences.py --texts ($p.crates -join ',') "$dir\LICENCES.txt" }
-    Run 'the check of system files' { python scripts\imports.py "$dir\$($p.exe)" "$dir\tools\agent-sandbox.exe" "$dir\tools\capture.exe" }
+    Run 'the check of system files' { python scripts\imports.py "$dir\$($p.exe)" "$dir\tools\phobic-sandbox.exe" "$dir\tools\capture.exe" }
     Pop-Location
-    [ordered]@{ id = $p.id; title = $p.title; version = $p.version; folder = $p.folder; exe = $p.exe; path = [bool]$p.path; shortcut = $p.shortcut; webview = [bool]$p.webview; next = $p.next; files = $files } | ConvertTo-Json | Set-Content "$dir\setup.json" -Encoding utf8
+    [ordered]@{ id = $p.id; title = $p.title; version = $p.version; folder = $p.folder; exe = $p.exe; path = [bool]$p.path; shortcut = $p.shortcut; webview = [bool]$p.webview; next = $p.next; files = $files; was = $p.was } | ConvertTo-Json | Set-Content "$dir\setup.json" -Encoding utf8
     Copy-Item "$PSScriptRoot\installer\install.ps1", "$PSScriptRoot\installer\Install.cmd" $dir
     # none of my own data gets out
-    if (Get-ChildItem $dir -Recurse -Include 'agent.home', 'portable', 'settings.json', '*.db') { throw 'The package contains data of this computer.' }
+    if (Get-ChildItem $dir -Recurse -Include 'phobic.home', 'agent.home', 'portable', 'settings.json', '*.db') { throw 'The package contains data of this computer.' }
     $private = [regex]::Escape($env:USERNAME), [regex]::Escape((Split-Path $root -Leaf)) -join '|'
     foreach ($f in Get-ChildItem $dir -Recurse -File) {
         $n = [regex]::Matches([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($f.FullName)), $private, 'IgnoreCase').Count

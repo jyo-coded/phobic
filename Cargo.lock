@@ -9,91 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "agent-cli"
-version = "0.1.0"
-dependencies = [
- "agentcore",
- "anyhow",
- "crossterm",
- "portable-pty",
- "serde",
- "serde_json",
- "static_vcruntime",
- "sysinfo",
- "tokio",
- "unicode-width",
- "vt100",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "agent-desktop"
-version = "0.1.0"
-dependencies = [
- "agent-sandbox",
- "agentcore",
- "anyhow",
- "serde",
- "serde_json",
- "sysinfo",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
- "tokio",
- "url",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "agent-sandbox"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "static_vcruntime",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "agentcore"
-version = "0.1.0"
-dependencies = [
- "agent-sandbox",
- "anyhow",
- "chrono",
- "flate2",
- "futures-util",
- "hex",
- "ignore",
- "libc",
- "regex",
- "reqwest 0.12.28",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "similar",
- "sysinfo",
- "tar",
- "tokio",
- "tree-sitter",
- "tree-sitter-c-sharp",
- "tree-sitter-go",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-php",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
- "ts-rs",
- "url",
- "windows-sys 0.59.0",
- "zip",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2902,6 +2817,91 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "phobic-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossterm",
+ "phobic-core",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "static_vcruntime",
+ "sysinfo",
+ "tokio",
+ "unicode-width",
+ "vt100",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "phobic-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "flate2",
+ "futures-util",
+ "hex",
+ "ignore",
+ "libc",
+ "phobic-sandbox",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "sysinfo",
+ "tar",
+ "tokio",
+ "tree-sitter",
+ "tree-sitter-c-sharp",
+ "tree-sitter-go",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-php",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+ "ts-rs",
+ "url",
+ "windows-sys 0.59.0",
+ "zip",
+]
+
+[[package]]
+name = "phobic-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "phobic-core",
+ "phobic-sandbox",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+ "tokio",
+ "url",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "phobic-sandbox"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "static_vcruntime",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -1,16 +1,16 @@
 //! Reports: what the commands tell you. The same text inside a session and outside of one. Everything comes from the core.
 
-use agentcore::abliteration::Ready;
-use agentcore::app::{self, Footprint, Plan};
-use agentcore::engine::Placement;
-use agentcore::guard::GuardEvent;
-use agentcore::hub::EngineState;
-use agentcore::hw::Hardware;
-use agentcore::library::{LibraryModel, Spec};
-use agentcore::profile::Profile;
-use agentcore::refusals::Altered;
-use agentcore::settings::Settings;
-use agentcore::{catalog, paths, sandbox};
+use phobic_core::abliteration::Ready;
+use phobic_core::app::{self, Footprint, Plan};
+use phobic_core::engine::Placement;
+use phobic_core::guard::GuardEvent;
+use phobic_core::hub::EngineState;
+use phobic_core::hw::Hardware;
+use phobic_core::library::{LibraryModel, Spec};
+use phobic_core::profile::Profile;
+use phobic_core::refusals::Altered;
+use phobic_core::settings::Settings;
+use phobic_core::{catalog, paths, sandbox};
 
 use crate::commands::{self, Command};
 use crate::settings::{self as table, Kind};
@@ -20,7 +20,7 @@ use crate::view::{event, gb, head, pair, path};
 use crate::brand;
 use crate::ops::small;
 
-/// The same list for `/help` and `agent help`. `slash`: inside a session
+/// The same list for `/help` and `phobic help`. `slash`: inside a session
 pub fn help(slash: bool, look: &Look) -> Vec<Line> {
     let mut out = vec![];
     if !slash {
@@ -117,8 +117,8 @@ pub fn status(engine: Option<&EngineState>, look: &Look) -> Vec<Line> {
     let mut out = vec![head("Status", look)];
     let external = !s.engine_url.trim().is_empty();
     let model = if external { format!("{} (your own engine)", if s.engine_model.is_empty() { "the first it offers" } else { &s.engine_model }) } else { st.model_name.clone().unwrap_or_else(|| "none yet".into()) };
-    out.push(pair("model", model, if st.ready { "" } else { "not set up: agent setup" }, look));
-    out.push(pair("engine", if external { s.engine_url.clone() } else if st.engine_installed { format!("llama.cpp {}", agentcore::engine::ENGINE_BUILD) } else { "not installed".into() }, &engine.map(engine_words).unwrap_or_default(), look));
+    out.push(pair("model", model, if st.ready { "" } else { "not set up: phobic setup" }, look));
+    out.push(pair("engine", if external { s.engine_url.clone() } else if st.engine_installed { format!("llama.cpp {}", phobic_core::engine::ENGINE_BUILD) } else { "not installed".into() }, &engine.map(engine_words).unwrap_or_default(), look));
     let short = |a: &Altered| a.label.to_lowercase().trim_start_matches("refusals ").to_string();
     let (refusals, why) = match (&st.profile, &st.altered) {
         (Some(p), None) => (format!("can be switched off, strength {} to {}", p.recommended, p.strong), ""),
@@ -185,7 +185,7 @@ pub fn hardware(hw: &Hardware, engine: &EngineState, look: &Look) -> Vec<Line> {
     let (me, eng) = usage();
     out.push(pair("this program", gb(me), "", look));
     out.push(pair("engine", if eng > 0 { format!("{} of RAM", gb(eng)) } else { "not running".into() }, &engine_words(engine), look));
-    if let Some(m) = agentcore::library::current() {
+    if let Some(m) = phobic_core::library::current() {
         if eng == 0 {
             let n = need(&m, hw, Settings::load().context);
             out.push(pair("to load", n.words(), "", look));
@@ -354,7 +354,7 @@ impl Show {
     }
 }
 pub fn events(list: &[GuardEvent], show: Show, width: usize, look: &Look) -> Vec<Line> {
-    use agentcore::policy::Verdict;
+    use phobic_core::policy::Verdict;
     let fits = |e: &&GuardEvent| match show { Show::All => true, Show::Refused => e.verdict == Verdict::Deny, Show::Asked => e.decided_by == "you", Show::Network => e.layer == "network" };
     let mut out: Vec<Line> = list.iter().filter(fits).take(40).map(|e| event(e, width, look)).collect();
     out.reverse(); // the newest is nearest to where you type

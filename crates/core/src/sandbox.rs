@@ -1,5 +1,5 @@
 //! App side of the enforced sandbox: one-time setup, folder access, and running commands through the helper.
-//! The security-critical Win32 code is in the separate `agent-sandbox` crate.
+//! The security-critical Win32 code is in the separate `phobic-sandbox` crate.
 
 #[cfg(windows)]
 use std::collections::BTreeMap;
@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
 
-use agent_sandbox::Probe;
+use phobic_sandbox::Probe;
 #[cfg(windows)]
-use agent_sandbox::{ACCOUNT_LOCAL, ACCOUNT_STRICT, GROUP};
+use phobic_sandbox::{ACCOUNT_LOCAL, ACCOUNT_STRICT, GROUP};
 use anyhow::{bail, Context, Result};
 #[cfg(windows)]
 use serde::Deserialize;
@@ -129,7 +129,7 @@ mod linux {
     fn helper() -> Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let d = exe.parent().context("no app folder")?;
-        [d.join("tools/agent-sandbox"), d.join("agent-sandbox")].into_iter().find(|p| p.exists()).context("The sandbox helper (agent-sandbox) is missing from this installation.")
+        [d.join("tools/phobic-sandbox"), d.join("phobic-sandbox")].into_iter().find(|p| p.exists()).context("The sandbox helper (phobic-sandbox) is missing from this installation.")
     }
 
     /// bubblewrap is there and the system lets it work.
@@ -181,7 +181,7 @@ mod linux {
     pub fn command(cmdline: &str, project: &Path, extra_env: &[(String, String)], _allow_local: bool) -> Result<(tokio::process::Command, Vec<u8>)> {
         check()?;
         open_project(project)?;
-        let port = extra_env.iter().find(|(k, _)| k == "HTTP_PROXY").and_then(|(_, v)| v.rsplit(':').next()?.trim_end_matches('/').parse::<u16>().ok()).unwrap_or(agent_sandbox::PROXY_PORT_FIRST);
+        let port = extra_env.iter().find(|(k, _)| k == "HTTP_PROXY").and_then(|(_, v)| v.rsplit(':').next()?.trim_end_matches('/').parse::<u16>().ok()).unwrap_or(phobic_sandbox::PROXY_PORT_FIRST);
         let (bin, home) = (helper()?, scratch().join("home"));
         std::fs::create_dir_all(&home)?;
         let mut c = tokio::process::Command::new("bwrap");
@@ -211,7 +211,7 @@ mod linux {
             let p = project.join(f);
             c.arg("--ro-bind-try").arg(&p).arg(&p);
         }
-        c.arg("--ro-bind").arg(&bin).arg("/run/agent-sandbox");
+        c.arg("--ro-bind").arg(&bin).arg("/run/phobic-sandbox");
         let socket = proxy_socket(port);
         if socket.exists() {
             c.arg("--bind").arg(&socket).arg("/run/guard.sock");
@@ -232,7 +232,7 @@ mod linux {
             c.env("RUSTUP_HOME", r);
         }
         c.envs(extra_env.iter().cloned());
-        c.args(["/run/agent-sandbox", "bridge", "/run/guard.sock", &port.to_string(), "sh", "-c", cmdline]);
+        c.args(["/run/phobic-sandbox", "bridge", "/run/guard.sock", &port.to_string(), "sh", "-c", cmdline]);
         Ok((c, vec![]))
     }
 
@@ -246,7 +246,7 @@ mod linux {
         let theirs = one.join("another-project.txt");
         std::fs::write(&theirs, "hello")?;
         let other = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let plan = agent_sandbox::unix::ProbePlan {
+        let plan = phobic_sandbox::unix::ProbePlan {
             proxy_port,
             other_port: other.local_addr()?.port(),
             home: home_dir().unwrap_or_default().display().to_string(),
@@ -255,7 +255,7 @@ mod linux {
             other_project_file: theirs.display().to_string(),
         };
         let env = vec![("AGENT_PROBE".to_string(), serde_json::to_string(&plan)?), ("HTTP_PROXY".to_string(), format!("http://127.0.0.1:{proxy_port}"))];
-        let (mut cmd, _) = command("/run/agent-sandbox probe", &two, &env, false)?;
+        let (mut cmd, _) = command("/run/phobic-sandbox probe", &two, &env, false)?;
         let out = tokio::time::timeout(std::time::Duration::from_secs(40), cmd.stdin(std::process::Stdio::null()).output()).await.context("the self-test took too long")??;
         serde_json::from_slice(&out.stdout).with_context(|| format!("the self-test could not run: {}", String::from_utf8_lossy(&out.stderr).trim()))
     }
@@ -264,8 +264,8 @@ mod linux {
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use agent_sandbox::win;
-    use agent_sandbox::{capability_sid, LaunchRequest, RunRequest, SetupRequest, SetupResult};
+    use phobic_sandbox::win;
+    use phobic_sandbox::{capability_sid, LaunchRequest, RunRequest, SetupRequest, SetupResult};
 
     fn hidden(cmd: &mut Command) -> &mut Command {
         use std::os::windows::process::CommandExt;
@@ -281,11 +281,16 @@ mod windows {
     fn shipped_helper() -> Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let d = exe.parent().context("no app folder")?;
-        [d.join("tools").join("agent-sandbox.exe"), d.join("agent-sandbox.exe")].into_iter().find(|p| p.exists()).context("The sandbox helper (agent-sandbox.exe) is missing from this installation.")
+        [d.join("tools").join("phobic-sandbox.exe"), d.join("phobic-sandbox.exe")].into_iter().find(|p| p.exists()).context("The sandbox helper (phobic-sandbox.exe) is missing from this installation.")
     }
     /// The copy the sandbox accounts may run.
     fn helper() -> PathBuf {
-        paths::home().join("bin").join("agent-sandbox.exe")
+        let (new, old) = (own_helper(), paths::home().join("bin").join("agent-sandbox.exe"));
+        // a sandbox set up before the product had its name goes on with the copy it has
+        if !new.exists() && old.exists() { old } else { new }
+    }
+    fn own_helper() -> PathBuf {
+        paths::home().join("bin").join("phobic-sandbox.exe")
     }
 
     fn ok<T>(r: Result<T, String>) -> Result<T> {
@@ -415,7 +420,7 @@ mod windows {
     }
 
     fn install_helper(shipped: &Path) -> Result<()> {
-        let bin = helper();
+        let bin = own_helper();
         std::fs::create_dir_all(bin.parent().unwrap())?;
         std::fs::copy(shipped, &bin)?;
         let group = group_sid()?;

@@ -1,7 +1,7 @@
-//! Every setting there is, described once: for `/settings`, for `agent settings`, for completion and for the manual.
+//! Every setting there is, described once: for `/settings`, for `phobic settings`, for completion and for the manual.
 //! They are the desktop app's own settings, in the same file. A test makes sure that none is missing here.
 
-use agentcore::settings::Settings;
+use phobic_core::settings::Settings;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
@@ -211,7 +211,7 @@ mod tests {
             assert!(ALL.iter().any(|e| e.path == p), "{p} has no entry");
         }
         assert_eq!(paths.len(), ALL.len(), "one entry for each");
-        let purposes: Vec<_> = agentcore::catalog::PURPOSES.iter().map(|p| p.0).collect();
+        let purposes: Vec<_> = phobic_core::catalog::PURPOSES.iter().map(|p| p.0).collect();
         let Choice(list) = &find("purpose").unwrap().kind else { panic!() };
         assert_eq!(list.iter().map(|p| p.0).collect::<Vec<_>>(), purposes);
     }
@@ -222,7 +222,7 @@ mod tests {
         let put = |k: &str, v: &str| changed(&s, find(k).unwrap(), v);
         assert!(!put("verify", "off").unwrap().verify);
         assert_eq!(put("context", "16384").unwrap().context, 16384);
-        assert_eq!(put("permission", "plan only").unwrap().permission, agentcore::policy::Permission::Plan);
+        assert_eq!(put("permission", "plan only").unwrap().permission, phobic_core::policy::Permission::Plan);
         assert_eq!(put("eye-size", "300").unwrap().effects.width, 300);
         assert!(put("eye-size", "9").is_err() && put("context", "7").is_err() && put("verify", "maybe").is_err() && put("model", "x").is_err());
         // the file says "off", you say "on"

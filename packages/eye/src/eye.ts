@@ -1,10 +1,11 @@
-// Draws the eye of something that hunts: a heavy slanted lid, a slit for a pupil, an iris like embers. It is made of the
+// Draws the eye of something that hunts: a heavy slanted lid, a slit for a pupil, an iris that burns. It is made of the
 // text it looks at, and lit character by character. It knows nothing about the agent; mind.ts decides the pose.
 //
 // How it stays cheap: the text is kept as two masks (thin and bold), and one more line of it needs one more line drawn.
 // For a picture, light and colour are worked out once per character; then every point gets the light of its character
 // where the mask has a stroke, and a faint glow elsewhere. All of that happens in memory, and the window gets one finished
 // image. Doing it with canvases laid over each other cost the graphics process three times as much.
+import { ramp } from "./colours.ts";
 
 export type Pose = {
   /** 0 closed, 0.6 at ease, 1 wide open */
@@ -18,7 +19,10 @@ export type Pose = {
   pupil: number;
   /** 1: the slit is a bar, like the cursor of a terminal */
   block: number;
-  /** How far the colour of the iris has gone from embers to the tone of the moment, 0…1 */
+  /** How far the iris is green or grey instead of amber, 0…1: the state of the refusal switch */
+  green: number;
+  grey: number;
+  /** How far its colour has gone from there to the tone of the moment, 0…1 */
   tint: number;
   /** How brightly it burns: 1 as usual */
   fire: number;
@@ -34,9 +38,6 @@ export const tall = (width: number) => Math.round(width * 0.56);
 
 const TEXT = 5.5; // size of the characters in CSS pixels
 const IRIS = 0.43, REACH = 0.52, RISE = 0.2, BALL = 1.06; // in half widths of the eye: the iris, how far it goes to the side and up, the eyeball
-/** From the edge of the pupil to the rim */
-const EMBERS: [number, RGB][] = [[0, [255, 232, 150]], [0.2, [255, 176, 66]], [0.55, [250, 112, 30]], [0.85, [190, 58, 16]], [1, [92, 26, 12]]];
-const ON_PAPER: [number, RGB][] = [[0, [196, 104, 0]], [0.2, [204, 84, 4]], [0.55, [182, 58, 6]], [0.85, [122, 32, 8]], [1, [66, 18, 8]]];
 const clamp = (v: number, lo = 0, hi = 1) => (v < lo ? lo : v > hi ? hi : v);
 const step = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -79,7 +80,10 @@ export class Eye {
   private fresh = "";
   private next = 0;
   private last = "";
+  /** Amber, green, grey, and the mixture of them that is shown */
+  private irises: Float32Array[];
   private ramp: Float32Array;
+  private mixed = [0, 0];
   private fonts: string[];
 
   constructor(readonly width: number, font: string, private ink: RGB, private dark: boolean) {
@@ -105,13 +109,16 @@ export class Eye {
     this.part = Float32Array.from({ length: w }, (_, x) => between(x) % 1);
     [this.from, this.to] = [new Int16Array(this.rows), new Int16Array(this.rows)];
     this.grain = Float32Array.from({ length: n }, (_, i) => Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1);
-    // the colours of the iris, looked up instead of mixed for every character
-    this.ramp = new Float32Array(65 * 3);
-    const stops = dark ? EMBERS : ON_PAPER;
-    for (let i = 0; i <= 64; i++) {
-      const k = Math.max(1, stops.findIndex(([at]) => at >= i / 64)), [a, b] = [stops[k - 1], stops[k]], f = (i / 64 - a[0]) / (b[0] - a[0]);
-      for (let c = 0; c < 3; c++) this.ramp[i * 3 + c] = a[1][c] + (b[1][c] - a[1][c]) * f;
-    }
+    this.irises = [ramp("amber", dark), ramp("green", dark), ramp("grey", dark)];
+    this.ramp = this.irises[0].slice();
+  }
+
+  /** The iris between its colours, only mixed anew while it changes */
+  private blend(green: number, grey: number) {
+    if (green === this.mixed[0] && grey === this.mixed[1]) return;
+    this.mixed = [green, grey];
+    const [a, b, c] = this.irises;
+    for (let i = 0; i < this.ramp.length; i++) this.ramp[i] = a[i] * (1 - green - grey) + b[i] * green + c[i] * grey;
   }
 
   /** The text it is made of, over and over. `fill`: shows it at once, instead of letting it rise in line by line. */
@@ -151,6 +158,7 @@ export class Eye {
     const now = `${Object.values(p).map((v) => Math.round(v * 150))},${tone.map((v) => v >> 2)},${frame},${thread}`;
     if (now === this.last) return; // less than half a pixel: nothing anyone could see
     this.last = now;
+    this.blend(p.green, p.grey);
     const { cols, rows, cw, ch, ink, dark, grain, ramp, cells, bold, from, to } = this;
     const w = this.canvas.width, h = this.canvas.height, dpr = w / this.width, a = w * 0.452, cx = w * 0.505, cy = h * 0.565;
     const slim = 0.07 + 0.3 * p.pupil, sh = 0.8 + 0.06 * p.pupil; // the slit, in radii of the iris
@@ -229,7 +237,7 @@ export class Eye {
 
     const g = this.out, r = IRIS * a;
     let shape: Path2D | null = null;
-    if (p.lid > 0.06 && p.here > 0.5) { // embers glow behind all of it
+    if (p.lid > 0.06 && p.here > 0.5) { // its colour glows behind all of it
       shape = new Path2D();
       for (let k = 0; k <= 40; k++) { const u = k / 20 - 1; shape.lineTo(cx + u * a, cy + upper(u) * a); }
       for (let k = 40; k >= 0; k--) { const u = k / 20 - 1; shape.lineTo(cx + u * a, cy + lower(u) * a); }

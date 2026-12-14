@@ -1,11 +1,11 @@
-//! Core of the local coding agent (product name not chosen yet).
+//! Core of PHOBIC, shared by the desktop app and the command line.
 //!
 //! Layers, bottom up:
 //! - platform: `paths`, `settings`, `hw`, `job`, `exec`, `sandbox`
 //! - models: `gguf`, `catalog`, `library`, `download`, `engine` (with the refusal switch), `profile`, `measure`,
 //!   `studio` (builds files for the switch), `abliteration` (takes ready-made ones), `refusals` (models without any)
 //! - protection, active in every mode: `policy`, `guard`, `proxy`
-//! - work: `tools`, `changes` (diffs, undo), `syntax`, `checks`, `agent` (the loop)
+//! - work: `tools`, `changes` (diffs, undo), `syntax`, `checks`, `phobic` (the loop)
 //! - `packages`: optional looks and companions for the desktop app
 //! - `store` (history) and `hub`, the one entry point both the desktop app and the command line use
 
